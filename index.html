@@ -39,13 +39,12 @@
     <button class="tab active" data-tab="chamada">Chamada</button>
     <button class="tab" data-tab="historico">Histórico</button>
     <button class="tab" data-tab="relatorios">Relatórios</button>
-    <button class="tab" data-tab="grupos">Grupos</button> <!-- Agora visível para todos -->
+    <button class="tab" data-tab="grupos">Grupos</button>
     <button class="tab admin-only" data-tab="pessoas">Pessoas</button>
     <button class="tab admin-only" data-tab="usuarios">Usuários</button>
   </nav>
 
   <main>
-    <!-- CHAMADA -->
     <section id="tab-chamada">
       <div class="filters">
         <div class="filter-item">
@@ -75,13 +74,11 @@
       <div id="lista-pessoas" class="people"><div class="loading">Carregando pessoas...</div></div>
     </section>
 
-    <!-- HISTÓRICO -->
     <section id="tab-historico" hidden>
       <h2 style="font-size:16px;margin:0 0 12px 0;">Chamadas Salvas</h2>
       <div id="lista-historico"><div class="loading">Carregando histórico...</div></div>
     </section>
 
-    <!-- RELATÓRIOS -->
     <section id="tab-relatorios" hidden>
       <div class="chart-container">
         <h3>Filtros</h3>
@@ -104,7 +101,6 @@
       <div class="chart-container">
         <h3>Média de Presença por Culto</h3>
         <canvas id="chart-culto"></canvas>
-        <div id="culto-mais-info" style="margin-top:8px;font-size:13px;color:var(--muted);"></div>
       </div>
 
       <div class="chart-container">
@@ -141,7 +137,6 @@
       </div>
     </section>
 
-    <!-- GRUPOS -->
     <section id="tab-grupos" hidden>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h2 style="font-size:16px;margin:0;">Grupos de Assistência</h2>
@@ -155,7 +150,6 @@
       </div>
     </section>
 
-    <!-- PESSOAS -->
     <section id="tab-pessoas" class="admin-only" hidden>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h2 style="font-size:16px;margin:0;">Gerenciar Pessoas</h2>
@@ -169,7 +163,6 @@
       </div>
     </section>
 
-    <!-- USUÁRIOS -->
     <section id="tab-usuarios" class="admin-only" hidden>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h2 style="font-size:16px;margin:0;">Gestão de Acessos</h2>
@@ -189,7 +182,6 @@
     <div class="stat-status" id="stat-status"></div>
   </div>
 
-  <!-- MODAL PESSOA (CADASTRO) -->
   <div class="modal-overlay" id="modal-pessoa">
     <div class="modal-content">
       <div class="modal-header"><h3 id="modal-pessoa-title">Pessoa</h3><button class="modal-close" onclick="window.closeModal('modal-pessoa')">×</button></div>
@@ -203,12 +195,13 @@
         </select></div>
         <div class="form-group"><label>Situação</label><select id="pessoa-situacao"><option value="Membro">Membro</option><option value="Membro não batizado">Membro não batizado</option><option value="Visitante Frequente">Visitante Frequente</option></select></div>
         <div class="form-group"><label>Sexo</label><select id="pessoa-sexo"><option value="M">Masculino</option><option value="F">Feminino</option></select></div>
+        <!-- NOVO CAMPO AQUI -->
+        <div class="form-group"><label>Data de Entrada (A frequência começa a contar a partir daqui)</label><input type="date" id="pessoa-data-entrada"></div>
         <button class="btn btn-primary" style="width:100%;margin-top:8px;" onclick="window.salvarPessoa()">Salvar</button>
       </div>
     </div>
   </div>
 
-  <!-- MODAL HISTÓRICO -->
   <div class="modal-overlay" id="modal-historico">
     <div class="modal-content">
       <div class="modal-header"><h3 id="modal-hist-title">Chamada</h3><button class="modal-close" onclick="window.closeModal('modal-historico')">×</button></div>
@@ -218,10 +211,7 @@
           <div class="form-group"><label>Data</label><input type="date" id="edit-hist-data"></div>
           <div class="form-group"><label>Culto</label><select id="edit-hist-culto"></select></div>
         </div>
-        <select id="hist-filtro" class="select-inline" onchange="window.renderHistModalPeople()">
-          <option value="todos">Mostrar Todos</option>
-          <!-- Opções preenchidas via JS -->
-        </select>
+        <select id="hist-filtro" class="select-inline" onchange="window.renderHistModalPeople()"></select>
         <div id="hist-view" class="people"></div>
         <div id="hist-edit" class="people" hidden></div>
         <div style="display:flex; gap:8px; margin-top:16px;">
@@ -233,7 +223,6 @@
     </div>
   </div>
 
-  <!-- MODAL GRUPO (CADASTRO) -->
   <div class="modal-overlay" id="modal-grupo">
     <div class="modal-content">
       <div class="modal-header"><h3>Grupo</h3><button class="modal-close" onclick="window.closeModal('modal-grupo')">×</button></div>
@@ -245,7 +234,6 @@
     </div>
   </div>
 
-  <!-- MODAL USUÁRIO -->
   <div class="modal-overlay" id="modal-usuario">
     <div class="modal-content">
       <div class="modal-header"><h3>Novo Usuário</h3><button class="modal-close" onclick="window.closeModal('modal-usuario')">×</button></div>
@@ -261,26 +249,16 @@
     </div>
   </div>
 
-  <!-- NOVO MODAL: LISTA DE MEMBROS DO GRUPO -->
   <div class="modal-overlay" id="modal-lista-grupo">
     <div class="modal-content">
-      <div class="modal-header">
-        <h3 id="modal-lista-grupo-title">Membros do Grupo</h3>
-        <button class="modal-close" onclick="window.closeModal('modal-lista-grupo')">×</button>
-      </div>
-      <div class="modal-body">
-        <div id="lista-membros-grupo" class="people"></div>
-      </div>
+      <div class="modal-header"><h3 id="modal-lista-grupo-title">Membros do Grupo</h3><button class="modal-close" onclick="window.closeModal('modal-lista-grupo')">×</button></div>
+      <div class="modal-body"><div id="lista-membros-grupo" class="people"></div></div>
     </div>
   </div>
 
-  <!-- NOVO MODAL: DETALHES DO MEMBRO -->
   <div class="modal-overlay" id="modal-detalhe-membro">
     <div class="modal-content">
-      <div class="modal-header">
-        <h3 id="modal-detalhe-membro-title">Frequência</h3>
-        <button class="modal-close" onclick="window.closeModal('modal-detalhe-membro')">×</button>
-      </div>
+      <div class="modal-header"><h3 id="modal-detalhe-membro-title">Frequência</h3><button class="modal-close" onclick="window.closeModal('modal-detalhe-membro')">×</button></div>
       <div class="modal-body">
         <div id="detalhe-membro-info" style="margin-bottom:12px;font-size:14px;font-weight:bold;text-align:center;"></div>
         <div id="detalhe-membro-stats" style="display:flex; justify-content:space-around; margin-bottom:20px; text-align:center;"></div>
