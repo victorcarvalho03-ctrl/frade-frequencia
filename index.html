@@ -39,8 +39,8 @@
     <button class="tab active" data-tab="chamada">Chamada</button>
     <button class="tab" data-tab="historico">Histórico</button>
     <button class="tab" data-tab="relatorios">Relatórios</button>
+    <button class="tab" data-tab="grupos">Grupos</button> <!-- Agora visível para todos -->
     <button class="tab admin-only" data-tab="pessoas">Pessoas</button>
-    <button class="tab admin-only" data-tab="grupos">Grupos</button>
     <button class="tab admin-only" data-tab="usuarios">Usuários</button>
   </nav>
 
@@ -141,6 +141,20 @@
       </div>
     </section>
 
+    <!-- GRUPOS -->
+    <section id="tab-grupos" hidden>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="font-size:16px;margin:0;">Grupos de Assistência</h2>
+        <button class="btn btn-primary btn-sm admin-only" onclick="window.abrirModalGrupo()">+ Novo Grupo</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Nome do Grupo</th><th>Membros</th><th style="text-align:right;">Ação</th></tr></thead>
+          <tbody id="tbody-grupos"></tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- PESSOAS -->
     <section id="tab-pessoas" class="admin-only" hidden>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
@@ -151,20 +165,6 @@
         <table>
           <thead><tr><th>Nome</th><th>Grupo</th><th>Situação</th><th style="text-align:right;">Ação</th></tr></thead>
           <tbody id="tbody-pessoas"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- GRUPOS -->
-    <section id="tab-grupos" class="admin-only" hidden>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <h2 style="font-size:16px;margin:0;">Grupos de Assistência</h2>
-        <button class="btn btn-primary btn-sm" onclick="window.abrirModalGrupo()">+ Novo Grupo</button>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Nome do Grupo</th><th>Membros</th><th style="text-align:right;">Ação</th></tr></thead>
-          <tbody id="tbody-grupos"></tbody>
         </table>
       </div>
     </section>
@@ -189,7 +189,7 @@
     <div class="stat-status" id="stat-status"></div>
   </div>
 
-  <!-- MODAL PESSOA -->
+  <!-- MODAL PESSOA (CADASTRO) -->
   <div class="modal-overlay" id="modal-pessoa">
     <div class="modal-content">
       <div class="modal-header"><h3 id="modal-pessoa-title">Pessoa</h3><button class="modal-close" onclick="window.closeModal('modal-pessoa')">×</button></div>
@@ -220,8 +220,7 @@
         </div>
         <select id="hist-filtro" class="select-inline" onchange="window.renderHistModalPeople()">
           <option value="todos">Mostrar Todos</option>
-          <option value="01">Apenas Grupo 01</option><option value="02">Apenas Grupo 02</option>
-          <option value="V">Apenas Varões (V)</option><option value="S">Apenas Servas (S)</option><option value="J">Apenas Jovens (J)</option><option value="CIA">Apenas CIA</option>
+          <!-- Opções preenchidas via JS -->
         </select>
         <div id="hist-view" class="people"></div>
         <div id="hist-edit" class="people" hidden></div>
@@ -234,13 +233,13 @@
     </div>
   </div>
 
-  <!-- MODAL GRUPO -->
+  <!-- MODAL GRUPO (CADASTRO) -->
   <div class="modal-overlay" id="modal-grupo">
     <div class="modal-content">
       <div class="modal-header"><h3>Grupo</h3><button class="modal-close" onclick="window.closeModal('modal-grupo')">×</button></div>
       <div class="modal-body">
         <input type="hidden" id="grupo-id">
-        <div class="form-group"><label>Nome do Grupo (ex: Grupo 03)</label><input type="text" id="grupo-nome"></div>
+        <div class="form-group"><label>Nome do Grupo (ex: 01)</label><input type="text" id="grupo-nome"></div>
         <button class="btn btn-primary" style="width:100%;" onclick="window.salvarGrupo()">Salvar</button>
       </div>
     </div>
@@ -258,6 +257,34 @@
           <option value="capitao">Capitão (Apenas Leitura)</option>
         </select></div>
         <button class="btn btn-primary" style="width:100%;" onclick="window.salvarUsuario()">Criar Usuário</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NOVO MODAL: LISTA DE MEMBROS DO GRUPO -->
+  <div class="modal-overlay" id="modal-lista-grupo">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="modal-lista-grupo-title">Membros do Grupo</h3>
+        <button class="modal-close" onclick="window.closeModal('modal-lista-grupo')">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="lista-membros-grupo" class="people"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NOVO MODAL: DETALHES DO MEMBRO -->
+  <div class="modal-overlay" id="modal-detalhe-membro">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="modal-detalhe-membro-title">Frequência</h3>
+        <button class="modal-close" onclick="window.closeModal('modal-detalhe-membro')">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="detalhe-membro-info" style="margin-bottom:12px;font-size:14px;font-weight:bold;text-align:center;"></div>
+        <div id="detalhe-membro-stats" style="display:flex; justify-content:space-around; margin-bottom:20px; text-align:center;"></div>
+        <div id="detalhe-membro-calendario"></div>
       </div>
     </div>
   </div>
