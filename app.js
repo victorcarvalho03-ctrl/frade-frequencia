@@ -23,7 +23,7 @@ const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "O
 
 // Estado Global
 const state = {
-  user: null, // { uid, email, role }
+  user: null,
   grupos: [],
   pessoas: [],
   data: new Date().toISOString().split('T')[0],
@@ -33,8 +33,7 @@ const state = {
   presentes: new Set(),
   editHistData: null, editHistCulto: null, editHistPresentes: new Set(),
   rankingData: [], sortRankingCol: 'rate', sortRankingDir: 'desc',
-  calYear: new Date().getFullYear(), calMonth: new Date().getMonth(),
-  calPersonId: null
+  calYear: new Date().getFullYear(), calMonth: new Date().getMonth()
 };
 
 let reportCacheRaw = [];
@@ -52,11 +51,8 @@ window.fazerLogin = async function() {
     await signInWithEmailAndPassword(auth, email, senha);
   } catch (e) {
     err.style.display = 'block';
-    // Traduzindo erros comuns
     if (e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' || e.code === 'auth/user-not-found') {
       err.textContent = "Erro: E-mail ou senha incorretos.";
-    } else if (e.code === 'auth/api-key-not-valid') {
-      err.textContent = "Erro: A chave do Firebase é inválida. Verifique o app.js.";
     } else {
       err.textContent = "Erro: " + e.message;
     }
@@ -76,7 +72,6 @@ onAuthStateChanged(auth, async (user) => {
       if (userDoc.exists()) {
         role = userDoc.data().role;
       } else {
-        // Se não existir (ex: primeiro admin criado direto no console), cria como admin
         await setDoc(doc(db, 'usuarios', user.uid), { email: user.email, role: 'admin' });
         role = 'admin';
       }
@@ -87,7 +82,6 @@ onAuthStateChanged(auth, async (user) => {
       document.getElementById('app-screen').style.display = 'block';
       document.getElementById('user-info').textContent = `${user.email} (${role === 'admin' ? 'Admin' : 'Capitão'})`;
       
-      // Esconder abas de admin se for capitão
       document.querySelectorAll('.admin-only').forEach(el => {
         if (role !== 'admin') el.classList.add('hidden');
         else el.classList.remove('hidden');
@@ -96,7 +90,7 @@ onAuthStateChanged(auth, async (user) => {
       await loadDadosIniciais();
     } catch (e) {
       console.error("Erro ao buscar permissões:", e);
-      alert("Erro ao carregar dados do usuário. Verifique as regras do Firestore.");
+      alert("Erro ao carregar dados. Verifique as regras do Firestore.");
       signOut(auth);
     }
   } else {
@@ -107,7 +101,7 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 // =========================================================
-// GESTÃO DE USUÁRIOS (SECONDARY APP)
+// GESTÃO DE USUÁRIOS
 // =========================================================
 window.abrirModalUsuario = () => {
   document.getElementById('user-email').value = '';
@@ -122,17 +116,13 @@ window.salvarUsuario = async function() {
   if(!email || senha.length < 6) { alert("Preencha o e-mail e uma senha de no mínimo 6 dígitos."); return; }
   
   try {
-    // Usa um app secundário para não deslogar o admin atual
     const secondaryApp = initializeApp(FIREBASE_CONFIG, "Secondary");
     const secondaryAuth = getAuth(secondaryApp);
-    
     const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, senha);
     const newUid = userCredential.user.uid;
-    
     await setDoc(doc(db, 'usuarios', newUid), { email, role });
     await signOut(secondaryAuth);
     await deleteApp(secondaryApp);
-    
     alert("Usuário criado com sucesso!");
     window.closeModal('modal-usuario');
     loadUsuarios();
@@ -162,7 +152,7 @@ window.salvarGrupo = async function() {
   if(!nome) return;
   await setDoc(doc(db, 'grupos', nome), { nome });
   window.closeModal('modal-grupo');
-  await loadDadosIniciais();
+  await loadGrupos(); // Recarrega os grupos e atualiza a lista
 }
 
 async function loadGrupos() {
@@ -180,11 +170,20 @@ async function loadGrupos() {
   document.getElementById('report-grupo').innerHTML = `<option value="todos">Todos os Grupos</option>${optGrupos}`;
   document.getElementById('pessoa-grupo').innerHTML = optGrupos;
   
+  renderGruposList(); // Atualiza a contagem
+}
+
+// Função separada para desenhar a lista de grupos
+function renderGruposList() {
   const counts = {};
   state.pessoas.forEach(p => { counts[p.grupo] = (counts[p.grupo] || 0) + 1; });
-  document.getElementById('tbody-grupos').innerHTML = state.grupos.map(g => 
-    `<tr><td>${g}</td><td>${counts[g] || 0} membros</td><td style="text-align:right;">-</td></tr>`
-  ).join('');
+  
+  const tbody = document.getElementById('tbody-grupos');
+  if(tbody) {
+    tbody.innerHTML = state.grupos.map(g => 
+      `<tr><td>${g}</td><td>${counts[g] || 0} membros</td><td style="text-align:right;">-</td></tr>`
+    ).join('');
+  }
 }
 
 // =========================================================
@@ -238,7 +237,8 @@ window.salvarPessoa = async function() {
     sexo: document.getElementById('pessoa-sexo').value
   };
   await setDoc(doc(db, 'pessoas', String(p.id)), p, { merge: true });
-  await loadPessoas();
+  await loadPessoas(); // Recarrega as pessoas
+  renderGruposList(); // ATUALIZA A CONTAGEM DE GRUPOS AQUI!
   window.closeModal('modal-pessoa');
 }
 
@@ -571,8 +571,10 @@ function formatDate(iso) {
 // INICIALIZAÇÃO GERAL E LISTENERS
 // =========================================================
 async function loadDadosIniciais() {
-  await loadGrupos();
-  await loadPessoas();
+  // CORREÇÃO AQUI: Carrega as pessoas ANTES de montar a tela de grupos
+  await loadGrupos(); 
+  await loadPessoas(); 
+  
   document.getElementById('report-year').innerHTML = [2025, 2026, 2027, 2028].map(y => `<option value="${y}" ${y===new Date().getFullYear()?'selected':''}>${y}</option>`).join('');
   document.getElementById('months-grid').innerHTML = MESES.map((m, i) => `<button class="month-chip" data-month="${i+1}">${m}</button>`).join('');
   
