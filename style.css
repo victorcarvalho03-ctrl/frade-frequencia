@@ -79,3 +79,8 @@ th{background:#f9f9f9;font-size:11px;text-transform:uppercase;color:var(--muted)
 .calendar-day.empty { background: #f0f0f0; color: transparent; }
 .calendar-day.no-service { background: #f9f9f9; color: var(--muted); border: 1px solid var(--border); }
 .calendar-nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+
+/* NOVAS CLASSES PARA O DOMINGO DIVIDIDO */
+.calendar-day.split-both { background: var(--present-bg); color: var(--present); border: 1px solid var(--present); }
+.calendar-day.split-ebd { background: linear-gradient(135deg, var(--present-bg) 50%, var(--absent-bg) 50%); color: var(--text); border: 1px solid var(--border); }
+.calendar-day.split-dom { background: linear-gradient(135deg, var(--absent-bg) 50%, var(--present-bg) 50%); color: var(--text); border: 1px solid var(--border); }
