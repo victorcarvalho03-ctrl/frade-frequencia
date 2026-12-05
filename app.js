@@ -44,18 +44,17 @@ window.fazerLogin = async function() {
   const email = document.getElementById('login-email').value;
   const senha = document.getElementById('login-senha').value;
   const err = document.getElementById('login-error');
+  err.style.display = 'none';
+  
   try {
     await signInWithEmailAndPassword(auth, email, senha);
   } catch (e) {
     err.style.display = 'block';
-    err.textContent = "Erro: Verifique seu e-mail e senha.";
+    // Vai mostrar o erro exato do Google (ex: auth/invalid-credential, auth/user-not-found)
+    err.textContent = "Erro: " + e.message; 
+    console.error("Erro no login:", e);
   }
 }
-
-window.fazerLogout = function() {
-  signOut(auth);
-}
-
 onAuthStateChanged(auth, async (user) => {
   if (user) {
     // Busca a role do usuário no Firestore
