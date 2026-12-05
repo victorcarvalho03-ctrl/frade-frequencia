@@ -1,0 +1,589 @@
+// =========================================================
+// CONFIGURAÇÃO DO FIREBASE
+// =========================================================
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyABxiZQidSIUDMH7kQqHOaAwbTNNCUxTDY",
+  authDomain: "frade-frequencia.firebaseapp.com",
+  projectId: "frade-frequencia",
+  storageBucket: "frade-frequencia.firebasestorage.app",
+  messagingSenderId: "857636881312",
+  appId: "1:857636881312:web:85284c58f79bcae113dac5"
+};
+
+import { initializeApp, getApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, createUserWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, collection, query, where, writeBatch, arrayUnion, arrayRemove, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+
+const app = initializeApp(FIREBASE_CONFIG);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const CULTOS = ["EBD", "Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sábado"];
+const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+
+// Estado Global
+const state = {
+  user: null, // { uid, email, role }
+  grupos: [],
+  pessoas: [],
+  data: new Date().toISOString().split('T')[0],
+  culto: CULTOS[0],
+  grupoView: 'todos',
+  catView: 'todas',
+  presentes: new Set(),
+  editHistData: null, editHistCulto: null, editHistPresentes: new Set(),
+  rankingData: [], sortRankingCol: 'rate', sortRankingDir: 'desc',
+  calYear: new Date().getFullYear(), calMonth: new Date().getMonth(),
+  calPersonId: null
+};
+
+// =========================================================
+// AUTENTICAÇÃO E LOGIN
+// =========================================================
+window.fazerLogin = async function() {
+  const email = document.getElementById('login-email').value;
+  const senha = document.getElementById('login-senha').value;
+  const err = document.getElementById('login-error');
+  try {
+    await signInWithEmailAndPassword(auth, email, senha);
+  } catch (e) {
+    err.style.display = 'block';
+    err.textContent = "Erro: Verifique seu e-mail e senha.";
+  }
+}
+
+window.fazerLogout = function() {
+  signOut(auth);
+}
+
+onAuthStateChanged(auth, async (user) => {
+  if (user) {
+    // Busca a role do usuário no Firestore
+    const userDoc = await getDoc(doc(db, 'usuarios', user.uid));
+    let role = 'capitao'; // default
+    if (userDoc.exists()) {
+      role = userDoc.data().role;
+    } else {
+      // Se não existir (ex: primeiro admin criado direto no console), cria como admin
+      await setDoc(doc(db, 'usuarios', user.uid), { email: user.email, role: 'admin' });
+      role = 'admin';
+    }
+    
+    state.user = { uid: user.uid, email: user.email, role };
+    
+    document.getElementById('login-screen').style.display = 'none';
+    document.getElementById('app-screen').style.display = 'block';
+    document.getElementById('user-info').textContent = `${user.email} (${role === 'admin' ? 'Admin' : 'Capitão'})`;
+    
+    // Esconder abas de admin se for capitão
+    document.querySelectorAll('.admin-only').forEach(el => {
+      if (role !== 'admin') el.classList.add('hidden');
+      else el.classList.remove('hidden');
+    });
+
+    await loadDadosIniciais();
+  } else {
+    state.user = null;
+    document.getElementById('login-screen').style.display = 'flex';
+    document.getElementById('app-screen').style.display = 'none';
+  }
+});
+
+// =========================================================
+// GESTÃO DE USUÁRIOS (SECONDARY APP)
+// =========================================================
+window.abrirModalUsuario = () => {
+  document.getElementById('user-email').value = '';
+  document.getElementById('user-senha').value = '';
+  document.getElementById('modal-usuario').classList.add('show');
+}
+
+window.salvarUsuario = async function() {
+  const email = document.getElementById('user-email').value;
+  const senha = document.getElementById('user-senha').value;
+  const role = document.getElementById('user-role').value;
+  if(!email || senha.length < 6) { alert("Preencha o e-mail e uma senha de no mínimo 6 dígitos."); return; }
+  
+  try {
+    // Usa um app secundário para não deslogar o admin atual
+    const secondaryApp = initializeApp(FIREBASE_CONFIG, "Secondary");
+    const secondaryAuth = getAuth(secondaryApp);
+    
+    const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, senha);
+    const newUid = userCredential.user.uid;
+    
+    await setDoc(doc(db, 'usuarios', newUid), { email, role });
+    await signOut(secondaryAuth);
+    await deleteApp(secondaryApp);
+    
+    alert("Usuário criado com sucesso!");
+    window.closeModal('modal-usuario');
+    loadUsuarios();
+  } catch (e) {
+    alert("Erro ao criar usuário: " + e.message);
+  }
+}
+
+async function loadUsuarios() {
+  const snap = await getDocs(collection(db, 'usuarios'));
+  document.getElementById('tbody-usuarios').innerHTML = snap.docs.map(d => {
+    const u = d.data();
+    return `<tr><td>${u.email}</td><td>${u.role}</td><td style="text-align:right;">-</td></tr>`;
+  }).join('');
+}
+
+// =========================================================
+// GESTÃO DE GRUPOS
+// =========================================================
+window.abrirModalGrupo = () => {
+  document.getElementById('grupo-nome').value = '';
+  document.getElementById('modal-grupo').classList.add('show');
+}
+
+window.salvarGrupo = async function() {
+  const nome = document.getElementById('grupo-nome').value.trim();
+  if(!nome) return;
+  await setDoc(doc(db, 'grupos', nome), { nome });
+  window.closeModal('modal-grupo');
+  await loadDadosIniciais();
+}
+
+async function loadGrupos() {
+  const snap = await getDocs(collection(db, 'grupos'));
+  if (snap.empty) {
+    // Semeia os grupos iniciais
+    await setDoc(doc(db, 'grupos', 'Grupo 01'), { nome: 'Grupo 01' });
+    await setDoc(doc(db, 'grupos', 'Grupo 02'), { nome: 'Grupo 02' });
+    state.grupos = ['Grupo 01', 'Grupo 02'];
+  } else {
+    state.grupos = snap.docs.map(d => d.data().nome).sort();
+  }
+  
+  // Atualiza Selects
+  const optGrupos = state.grupos.map(g => `<option value="${g}">${g}</option>`).join('');
+  document.getElementById('select-grupo').innerHTML = `<option value="todos">Todos os Grupos</option>${optGrupos}`;
+  document.getElementById('report-grupo').innerHTML = `<option value="todos">Todos os Grupos</option>${optGrupos}`;
+  document.getElementById('pessoa-grupo').innerHTML = optGrupos;
+  
+  // Tabela de Grupos
+  const counts = {};
+  state.pessoas.forEach(p => { counts[p.grupo] = (counts[p.grupo] || 0) + 1; });
+  document.getElementById('tbody-grupos').innerHTML = state.grupos.map(g => 
+    `<tr><td>${g}</td><td>${counts[g] || 0} membros</td><td style="text-align:right;">-</td></tr>`
+  ).join('');
+}
+
+// =========================================================
+// PESSOAS
+// =========================================================
+async function loadPessoas() {
+  const snap = await getDocs(collection(db, 'pessoas'));
+  if (snap.empty) {
+    // Fallback: Se estiver vazio, não popula automaticamente para não dar erro de grupo
+    state.pessoas = [];
+  } else {
+    state.pessoas = snap.docs.map(d => ({...d.data(), id: parseInt(d.id)})).sort((a,b)=>a.nome.localeCompare(b.nome));
+  }
+  renderPessoasList();
+}
+
+function renderPessoasList() {
+  const tbody = document.getElementById('tbody-pessoas');
+  tbody.innerHTML = state.pessoas.map(p => `
+    <tr><td>${p.nome}</td><td>${p.grupo}</td><td>${p.situacao}</td>
+    <td style="text-align:right;"><button class="btn btn-outline btn-sm" onclick="window.abrirModalPessoa(${p.id})">Editar</button></td></tr>
+  `).join('');
+}
+
+window.abrirModalPessoa = function(id = null) {
+  document.getElementById('modal-pessoa-title').textContent = id ? 'Editar' : 'Nova Pessoa';
+  if (id) {
+    const p = state.pessoas.find(x => x.id === id);
+    document.getElementById('pessoa-id').value = p.id;
+    document.getElementById('pessoa-nome').value = p.nome;
+    document.getElementById('pessoa-grupo').value = p.grupo;
+    document.getElementById('pessoa-categoria').value = p.categoria;
+    document.getElementById('pessoa-situacao').value = p.situacao;
+    document.getElementById('pessoa-sexo').value = p.sexo;
+  } else {
+    document.getElementById('pessoa-id').value = '';
+    document.getElementById('pessoa-nome').value = '';
+  }
+  document.getElementById('modal-pessoa').classList.add('show');
+}
+
+window.salvarPessoa = async function() {
+  const idStr = document.getElementById('pessoa-id').value;
+  const nome = document.getElementById('pessoa-nome').value.trim().toUpperCase();
+  if (!nome) { alert('Digite o nome.'); return; }
+  const p = {
+    id: idStr ? parseInt(idStr) : Date.now(),
+    nome: nome, grupo: document.getElementById('pessoa-grupo').value,
+    categoria: document.getElementById('pessoa-categoria').value,
+    situacao: document.getElementById('pessoa-situacao').value,
+    sexo: document.getElementById('pessoa-sexo').value
+  };
+  await setDoc(doc(db, 'pessoas', String(p.id)), p, { merge: true });
+  await loadPessoas();
+  window.closeModal('modal-pessoa');
+}
+
+// =========================================================
+// CHAMADA E HISTÓRICO
+// =========================================================
+window.closeModal = (id) => document.getElementById(id).classList.remove('show');
+const showToast = (msg) => { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2500); }
+
+function getClasse(p) {
+  if (p.categoria === 'Adulto') return p.sexo === 'F' ? 'S' : 'V';
+  if (p.categoria === 'Jovem') return 'J';
+  return 'CIA';
+}
+
+function agruparChamadas(chamadasRaw) {
+  const agrupado = {};
+  chamadasRaw.forEach(ch => {
+    const key = `${ch.data}_${ch.culto}`;
+    if (!agrupado[key]) agrupado[key] = { data: ch.data, culto: ch.culto, presentes: new Set(), classes: {V: 0, S: 0, J: 0, CIA: 0} };
+    ch.presentes.forEach(id => {
+      agrupado[key].presentes.add(id);
+      const p = state.pessoas.find(x => x.id === id);
+      if (p) agrupado[key].classes[getClasse(p)]++;
+    });
+  });
+  return Object.values(agrupado).sort((a,b)=>b.data.localeCompare(a.data) || b.culto.localeCompare(a.culto));
+}
+
+async function loadChamada() {
+  const groups = state.grupoView === 'todos' ? state.grupos : [state.grupoView];
+  const all = new Set();
+  for (const g of groups) {
+    const ref = doc(db, 'chamadas', `${state.data}_${state.culto}_${g}`);
+    const snap = await getDoc(ref);
+    if (snap.exists()) snap.data().presentes.forEach(id => all.add(id));
+  }
+  state.presentes = all;
+  renderPeople();
+}
+
+function renderPeople() {
+  const container = document.getElementById('lista-pessoas');
+  const search = (document.getElementById('input-search')?.value || '').toLowerCase().trim();
+  let people = state.pessoas.filter(p => {
+    if (state.grupoView !== 'todos' && p.grupo !== state.grupoView) return false;
+    if (state.catView !== 'todas' && !p.categoria.includes(state.catView)) return false;
+    if (search && !p.nome.toLowerCase().includes(search)) return false;
+    return true;
+  });
+
+  container.innerHTML = people.map(p => {
+    const present = state.presentes.has(p.id);
+    let badge = p.situacao === 'Visitante Frequente' ? 'Visitante' : (p.categoria.startsWith('Criança') ? 'Criança' : 'Membro');
+    let badgeClass = p.situacao === 'Visitante Frequente' ? 'visitante' : (p.categoria.startsWith('Criança') ? 'crianca' : '');
+    return `<div class="person ${present ? 'present' : ''}" data-id="${p.id}" onclick="window.togglePerson(${p.id})">
+      <div class="check">${present ? '✓' : ''}</div>
+      <div class="info"><div class="name">${p.nome}</div><div class="meta">${p.grupo} · ${p.categoria}</div></div>
+      <span class="badge ${badgeClass}">${badge}</span>
+    </div>`;
+  }).join('');
+  
+  const presentCount = people.filter(p => state.presentes.has(p.id)).length;
+  document.getElementById('stat-count').textContent = `${presentCount} / ${people.length} presentes`;
+}
+
+window.togglePerson = async function(id) {
+  if (state.user.role !== 'admin') { showToast("Apenas admin pode alterar."); return; }
+  const person = state.pessoas.find(p => p.id === id);
+  const wasPresent = state.presentes.has(id);
+  if (wasPresent) state.presentes.delete(id); else state.presentes.add(id);
+  
+  const card = document.querySelector(`.person[data-id="${id}"]`);
+  if (card) { card.classList.toggle('present', !wasPresent); card.querySelector('.check').textContent = !wasPresent ? '✓' : ''; }
+  
+  const ref = doc(db, 'chamadas', `${state.data}_${state.culto}_${person.grupo}`);
+  const meta = { data: state.data, culto: state.culto, grupo: person.grupo, updatedAt: serverTimestamp() };
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) await setDoc(ref, { ...meta, presentes: wasPresent ? [] : [id] });
+    else await updateDoc(ref, wasPresent ? { presentes: arrayRemove(id) } : { presentes: arrayUnion(id) });
+  } catch(e) { showToast("Erro ao salvar."); }
+  renderPeople();
+}
+
+async function loadHistorico() {
+  const q = query(collection(db, 'chamadas'), where('data', '>=', '2000-01-01'), where('data', '<=', '2100-12-31'));
+  const snap = await getDocs(q);
+  const raw = snap.docs.map(d => d.data());
+  const agrupado = agruparChamadas(raw);
+  
+  document.getElementById('lista-historico').innerHTML = agrupado.map(c => `
+    <div class="history-item" onclick="window.abrirModalHistorico('${c.data}', '${c.culto}')">
+      <div class="history-header">
+        <h4>${formatDate(c.data)} - ${c.culto}</h4>
+        <span style="font-weight:bold; color:var(--red);">${c.presentes.size} pres.</span>
+      </div>
+      <div class="classes-badge">V: ${c.classes.V} | S: ${c.classes.S} | J: ${c.classes.J} | CIA: ${c.classes.CIA}</div>
+    </div>
+  `).join('');
+}
+
+window.abrirModalHistorico = async (data, culto) => {
+  state.editHistData = data; state.editHistCulto = culto;
+  document.getElementById('modal-hist-title').textContent = `${formatDate(data)} - ${culto}`;
+  const all = new Set();
+  for (const g of state.grupos) {
+    const snap = await getDoc(doc(db, 'chamadas', `${data}_${culto}_${g}`));
+    if (snap.exists()) snap.data().presentes.forEach(id => all.add(id));
+  }
+  state.editHistPresentes = all;
+  window.renderHistModalPeople();
+  document.getElementById('hist-view').hidden = false; document.getElementById('hist-edit').hidden = true;
+  document.getElementById('btn-editar-hist').style.display = 'block';
+  document.getElementById('btn-excluir-hist').style.display = 'block';
+  document.getElementById('btn-salvar-hist').style.display = 'none';
+  document.getElementById('modal-historico').classList.add('show');
+}
+
+window.renderHistModalPeople = () => {
+  const container = document.getElementById('hist-edit').hidden ? document.getElementById('hist-view') : document.getElementById('hist-edit');
+  const filtro = document.getElementById('hist-filtro').value;
+  const isEditing = !document.getElementById('hist-edit').hidden;
+  let people = state.pessoas;
+  if (filtro !== 'todos') people = people.filter(p => p.grupo === filtro || getClasse(p) === filtro);
+  container.innerHTML = people.map(p => {
+    const present = state.editHistPresentes.has(p.id);
+    return `<div class="person ${present ? 'present' : 'absent-view'}" ${isEditing ? `onclick="window.toggleHistEdit(${p.id})"` : ''}>
+      <div class="check">${present ? '✓' : '✗'}</div>
+      <div class="info"><div class="name">${p.nome}</div><div class="meta">${p.grupo} · ${p.categoria}</div></div>
+    </div>`;
+  }).join('');
+}
+
+window.ativarEdicaoHist = () => {
+  document.getElementById('hist-view').hidden = true; document.getElementById('hist-edit').hidden = false;
+  document.getElementById('btn-editar-hist').style.display = 'none'; document.getElementById('btn-excluir-hist').style.display = 'none';
+  document.getElementById('btn-salvar-hist').style.display = 'block';
+  document.getElementById('hist-edit-fields').style.display = 'block';
+  document.getElementById('edit-hist-data').value = state.editHistData;
+  document.getElementById('edit-hist-culto').innerHTML = CULTOS.map(c => `<option value="${c}" ${c === state.editHistCulto ? 'selected' : ''}>${c}</option>`).join('');
+  window.renderHistModalPeople();
+}
+
+window.toggleHistEdit = (id) => {
+  if (state.editHistPresentes.has(id)) state.editHistPresentes.delete(id); else state.editHistPresentes.add(id);
+  window.renderHistModalPeople();
+}
+
+window.salvarEdicaoHist = async () => {
+  const novaData = document.getElementById('edit-hist-data').value;
+  const novoCulto = document.getElementById('edit-hist-culto').value;
+  for (const g of state.grupos) {
+    const presentesG = Array.from(state.editHistPresentes).filter(id => state.pessoas.find(x=>x.id===id)?.grupo === g);
+    await setDoc(doc(db, 'chamadas', `${novaData}_${novoCulto}_${g}`), { data: novaData, culto: novoCulto, grupo: g, presentes: presentesG, updatedAt: serverTimestamp() });
+    if (novaData !== state.editHistData || novoCulto !== state.editHistCulto) {
+      await deleteDoc(doc(db, 'chamadas', `${state.editHistData}_${state.editHistCulto}_${g}`));
+    }
+  }
+  window.closeModal('modal-historico'); showToast("Salvo!"); loadHistorico();
+}
+
+window.excluirChamadaHist = async () => {
+  if(!confirm("Excluir esta chamada?")) return;
+  for (const g of state.grupos) await deleteDoc(doc(db, 'chamadas', `${state.editHistData}_${state.editHistCulto}_${g}`));
+  window.closeModal('modal-historico'); loadHistorico();
+}
+
+// =========================================================
+// RELATÓRIOS E CALENDÁRIO
+// =========================================================
+window.sortRanking = (col, dir = null) => {
+  if (state.sortRankingCol === col) state.sortRankingDir = dir || (state.sortRankingDir === 'desc' ? 'asc' : 'desc');
+  else { state.sortRankingCol = col; state.sortRankingDir = dir || 'desc'; }
+  document.getElementById('sort-nome').textContent = state.sortRankingCol === 'nome' ? (state.sortRankingDir === 'asc' ? '▲' : '▼') : '';
+  document.getElementById('sort-rate').textContent = state.sortRankingCol === 'rate' ? (state.sortRankingDir === 'asc' ? '▲' : '▼') : '';
+  state.rankingData.sort((a, b) => {
+    let vA, vB;
+    if (col === 'nome') { vA = a.pessoa.nome; vB = b.pessoa.nome; }
+    else if (col === 'grupo') { vA = a.pessoa.grupo; vB = b.pessoa.grupo; }
+    else { vA = a.rate; vB = b.rate; }
+    if (vA < vB) return state.sortRankingDir === 'asc' ? -1 : 1;
+    if (vA > vB) return state.sortRankingDir === 'asc' ? 1 : -1;
+    return 0;
+  });
+  renderRankingTable();
+}
+
+function renderRankingTable() {
+  document.getElementById('tbody-ranking').innerHTML = state.rankingData.map(s => `
+    <tr><td>${s.pessoa.nome}</td><td>${s.pessoa.grupo}</td>
+    <td style="font-weight:700; color:${s.rate < 50 ? '#c8102e' : '#1f7a3f'};">${s.rate.toFixed(0)}%</td></tr>
+  `).join('');
+}
+
+async function loadReports() {
+  const year = document.getElementById('report-year').value;
+  const q = query(collection(db, 'chamadas'), where('data', '>=', `${year}-01-01`), where('data', '<=', `${year}-12-31`));
+  const snap = await getDocs(q);
+  const raw = snap.docs.map(d => d.data());
+  
+  // Filtros
+  const grupoFilter = document.getElementById('report-grupo').value;
+  let filtered = raw;
+  if (grupoFilter !== 'todos') filtered = filtered.filter(c => c.grupo === grupoFilter);
+  
+  const agrupados = agruparChamadas(filtered);
+  
+  // 1. Gráfico Média Culto
+  const sessoes = {}, presentes = {};
+  CULTOS.forEach(c => { sessoes[c] = 0; presentes[c] = 0; });
+  agrupados.forEach(ch => { sessoes[ch.culto]++; presentes[ch.culto] += ch.presentes.size; });
+  const medias = CULTOS.map(c => sessoes[c] === 0 ? 0 : parseFloat((presentes[c] / sessoes[c]).toFixed(1)));
+  
+  if(window.chartCulto) window.chartCulto.destroy();
+  window.chartCulto = new Chart(document.getElementById('chart-culto'), {
+    type: 'bar', data: { labels: CULTOS, datasets: [{ label: 'Média', data: medias, backgroundColor: '#c8102e' }] },
+    options: { responsive: true, maintainAspectRatio: false }
+  });
+
+  // 2. Relatório EBD vs Domingo
+  const domingos = agrupados.filter(c => c.culto === 'Domingo');
+  let faltantesEBD = new Set();
+  domingos.forEach(dom => {
+    const ebd = agrupados.find(c => c.data === dom.data && c.culto === 'EBD');
+    if (ebd) {
+      dom.presentes.forEach(id => { if (!ebd.presentes.has(id)) faltantesEBD.add(id); });
+    }
+  });
+  
+  const totalDomingo = domingos.reduce((acc, d) => acc + d.presentes.size, 0);
+  const percFaltantes = totalDomingo === 0 ? 0 : ((faltantesEBD.size / totalDomingo) * 100).toFixed(1);
+  
+  document.getElementById('relatorio-ebd-domingo').innerHTML = `
+    <div style="background:#f9f9f9; padding:12px; border-radius:8px; margin-bottom:10px;">
+      <div style="font-size:20px; font-weight:bold; color:var(--red);">${percFaltantes}%</div>
+      <div style="font-size:12px; color:var(--muted);">${faltantesEBD.size} pessoas faltaram à EBD, de ${totalDomingo} presentes totais no Domingo.</div>
+    </div>
+    <div style="max-height:150px; overflow-y:auto; font-size:13px;">
+      ${Array.from(faltantesEBD).map(id => `<div>• ${state.pessoas.find(p => p.id === id)?.nome || id}</div>`).join('')}
+    </div>
+  `;
+
+  // 3. Ranking
+  const sessoesPorGrupo = {};
+  state.grupos.forEach(g => sessoesPorGrupo[g] = 0);
+  filtered.forEach(ch => { if(sessoesPorGrupo[ch.grupo] !== undefined) sessoesPorGrupo[ch.grupo]++; });
+  
+  const stats = {};
+  state.pessoas.forEach(p => stats[p.id] = { pessoa: p, attended: 0, total: sessoesPorGrupo[p.grupo] || 0 });
+  filtered.forEach(ch => ch.presentes.forEach(id => { if(stats[id]) stats[id].attended++; }));
+  
+  state.rankingData = Object.values(stats).map(s => ({ ...s, rate: s.total > 0 ? (s.attended / s.total * 100) : 0 }));
+  window.sortRanking(state.sortRankingCol, state.sortRankingDir);
+  
+  // 4. Preenche Select Individual e Calendário
+  const sel = document.getElementById('select-pessoa-individual');
+  const current = sel.value;
+  sel.innerHTML = state.pessoas.map(p => `<option value="${p.id}">${p.nome} (${p.grupo})</option>`).join('');
+  if(current) sel.value = current;
+  
+  renderCalendarIndividual(raw);
+}
+
+window.mudarMesCalendario = (delta) => {
+  state.calMonth += delta;
+  if (state.calMonth > 11) { state.calMonth = 0; state.calYear++; }
+  if (state.calMonth < 0) { state.calMonth = 11; state.calYear--; }
+  loadReports();
+}
+
+async function renderCalendarIndividual(raw) {
+  const personId = parseInt(document.getElementById('select-pessoa-individual').value);
+  if(!personId) return;
+  const person = state.pessoas.find(p => p.id === personId);
+  
+  const year = state.calYear;
+  const month = state.calMonth;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstDay = new Date(year, month, 1).getDay();
+  
+  // Filtra as chamadas do mês para o grupo dessa pessoa
+  const monthStr = String(month + 1).padStart(2, '0');
+  const prefix = `${year}-${monthStr}`;
+  
+  const chamadas = raw.filter(c => c.data.startsWith(prefix) && c.grupo === person.grupo);
+  const agrupadas = agruparChamadas(chamadas);
+  
+  let html = `
+    <div class="calendar-nav">
+      <button class="btn btn-outline btn-sm" onclick="window.mudarMesCalendario(-1)">&lt; Anterior</button>
+      <strong>${MESES[month]} / ${year}</strong>
+      <button class="btn btn-outline btn-sm" onclick="window.mudarMesCalendario(1)">Próximo &gt;</button>
+    </div>
+    <div class="calendar-grid">
+      <div class="calendar-header">D</div><div class="calendar-header">S</div><div class="calendar-header">T</div>
+      <div class="calendar-header">Q</div><div class="calendar-header">Q</div><div class="calendar-header">S</div><div class="calendar-header">S</div>
+  `;
+  
+  for (let i = 0; i < firstDay; i++) html += `<div class="calendar-day empty"></div>`;
+  
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateStr = `${prefix}-${String(d).padStart(2, '0')}`;
+    const dayCalls = agrupadas.filter(c => c.data === dateStr);
+    
+    if (dayCalls.length === 0) {
+      html += `<div class="calendar-day no-service">${d}</div>`;
+    } else {
+      const wasPresent = dayCalls.some(c => c.presentes.has(personId));
+      if (wasPresent) html += `<div class="calendar-day present">${d}</div>`;
+      else html += `<div class="calendar-day absent">${d}</div>`;
+    }
+  }
+  
+  html += `</div>`;
+  document.getElementById('relatorio-individual').innerHTML = html;
+}
+
+// =========================================================
+// INICIALIZAÇÃO GERAL
+// =========================================================
+async function loadDadosIniciais() {
+  await loadGrupos();
+  await loadPessoas();
+  document.getElementById('report-year').innerHTML = [2026, 2027, 2028].map(y => `<option value="${y}" ${y===new Date().getFullYear()?'selected':''}>${y}</option>`).join('');
+  document.getElementById('months-grid').innerHTML = MESES.map((m, i) => `<button class="month-chip" data-month="${i+1}">${m}</button>`).join('');
+  
+  document.getElementById('input-data').value = state.data;
+  document.getElementById('select-culto').innerHTML = CULTOS.map(c => `<option value="${c}">${c}</option>`).join('');
+  
+  loadChamada();
+  loadUsuarios();
+}
+
+// Event Listeners Estáticos
+document.getElementById('input-data').addEventListener('change', (e) => { state.data = e.target.value; loadChamada(); });
+document.getElementById('select-culto').addEventListener('change', (e) => { state.culto = e.target.value; loadChamada(); });
+document.getElementById('select-grupo').addEventListener('change', (e) => { state.grupoView = e.target.value; loadChamada(); });
+document.getElementById('select-categoria').addEventListener('change', (e) => { state.catView = e.target.value; renderPeople(); });
+document.getElementById('input-search').addEventListener('input', renderPeople);
+document.getElementById('select-pessoa-individual').addEventListener('change', () => renderCalendarIndividual(reportCacheRaw));
+document.getElementById('report-year').addEventListener('change', loadReports);
+document.getElementById('report-grupo').addEventListener('change', loadReports);
+
+let reportCacheRaw = [];
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  t.classList.add('active');
+  document.querySelectorAll('main > section').forEach(s => s.hidden = true);
+  document.getElementById(`tab-${t.dataset.tab}`).hidden = false;
+  document.body.className = `tab-${t.dataset.tab}`;
+  
+  if (t.dataset.tab === 'historico') loadHistorico();
+  if (t.dataset.tab === 'relatorios') loadReports();
+}));
+
+// Botão de ocultar ranking
+document.getElementById('btn-toggle-ranking').addEventListener('click', (e) => {
+  const c = document.getElementById('ranking-content');
+  c.hidden = !c.hidden;
+  e.target.textContent = c.hidden ? 'Mostrar Ranking' : 'Ocultar';
+});
