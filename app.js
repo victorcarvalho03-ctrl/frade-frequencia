@@ -1,7 +1,7 @@
 // =========================================================
-// CONFIGURAÇÃO DO FIREBASE
+// CONFIGURAÇÃO DO FIREBASE (SUAS CHAVES AQUI)
 // =========================================================
-const firebaseConfig = {
+const FIREBASE_CONFIG = {
   apiKey: "AIzaSyABxiZQIdSIUDMH7kQqHOaAwbTNNcUxTDY",
   authDomain: "frade-frequencia.firebaseapp.com",
   projectId: "frade-frequencia",
@@ -12,7 +12,7 @@ const firebaseConfig = {
 
 import { initializeApp, getApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, createUserWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, collection, query, where, writeBatch, arrayUnion, arrayRemove, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
 const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
@@ -37,6 +37,8 @@ const state = {
   calPersonId: null
 };
 
+let reportCacheRaw = [];
+
 // =========================================================
 // AUTENTICAÇÃO E LOGIN
 // =========================================================
@@ -50,37 +52,53 @@ window.fazerLogin = async function() {
     await signInWithEmailAndPassword(auth, email, senha);
   } catch (e) {
     err.style.display = 'block';
-    // Vai mostrar o erro exato do Google (ex: auth/invalid-credential, auth/user-not-found)
-    err.textContent = "Erro: " + e.message; 
+    // Traduzindo erros comuns
+    if (e.code === 'auth/invalid-credential' || e.code === 'auth/wrong-password' || e.code === 'auth/user-not-found') {
+      err.textContent = "Erro: E-mail ou senha incorretos.";
+    } else if (e.code === 'auth/api-key-not-valid') {
+      err.textContent = "Erro: A chave do Firebase é inválida. Verifique o app.js.";
+    } else {
+      err.textContent = "Erro: " + e.message;
+    }
     console.error("Erro no login:", e);
   }
 }
+
+window.fazerLogout = function() {
+  signOut(auth);
+}
+
 onAuthStateChanged(auth, async (user) => {
   if (user) {
-    // Busca a role do usuário no Firestore
-    const userDoc = await getDoc(doc(db, 'usuarios', user.uid));
-    let role = 'capitao'; // default
-    if (userDoc.exists()) {
-      role = userDoc.data().role;
-    } else {
-      // Se não existir (ex: primeiro admin criado direto no console), cria como admin
-      await setDoc(doc(db, 'usuarios', user.uid), { email: user.email, role: 'admin' });
-      role = 'admin';
-    }
-    
-    state.user = { uid: user.uid, email: user.email, role };
-    
-    document.getElementById('login-screen').style.display = 'none';
-    document.getElementById('app-screen').style.display = 'block';
-    document.getElementById('user-info').textContent = `${user.email} (${role === 'admin' ? 'Admin' : 'Capitão'})`;
-    
-    // Esconder abas de admin se for capitão
-    document.querySelectorAll('.admin-only').forEach(el => {
-      if (role !== 'admin') el.classList.add('hidden');
-      else el.classList.remove('hidden');
-    });
+    try {
+      const userDoc = await getDoc(doc(db, 'usuarios', user.uid));
+      let role = 'capitao'; 
+      if (userDoc.exists()) {
+        role = userDoc.data().role;
+      } else {
+        // Se não existir (ex: primeiro admin criado direto no console), cria como admin
+        await setDoc(doc(db, 'usuarios', user.uid), { email: user.email, role: 'admin' });
+        role = 'admin';
+      }
+      
+      state.user = { uid: user.uid, email: user.email, role };
+      
+      document.getElementById('login-screen').style.display = 'none';
+      document.getElementById('app-screen').style.display = 'block';
+      document.getElementById('user-info').textContent = `${user.email} (${role === 'admin' ? 'Admin' : 'Capitão'})`;
+      
+      // Esconder abas de admin se for capitão
+      document.querySelectorAll('.admin-only').forEach(el => {
+        if (role !== 'admin') el.classList.add('hidden');
+        else el.classList.remove('hidden');
+      });
 
-    await loadDadosIniciais();
+      await loadDadosIniciais();
+    } catch (e) {
+      console.error("Erro ao buscar permissões:", e);
+      alert("Erro ao carregar dados do usuário. Verifique as regras do Firestore.");
+      signOut(auth);
+    }
   } else {
     state.user = null;
     document.getElementById('login-screen').style.display = 'flex';
@@ -150,7 +168,6 @@ window.salvarGrupo = async function() {
 async function loadGrupos() {
   const snap = await getDocs(collection(db, 'grupos'));
   if (snap.empty) {
-    // Semeia os grupos iniciais
     await setDoc(doc(db, 'grupos', 'Grupo 01'), { nome: 'Grupo 01' });
     await setDoc(doc(db, 'grupos', 'Grupo 02'), { nome: 'Grupo 02' });
     state.grupos = ['Grupo 01', 'Grupo 02'];
@@ -158,13 +175,11 @@ async function loadGrupos() {
     state.grupos = snap.docs.map(d => d.data().nome).sort();
   }
   
-  // Atualiza Selects
   const optGrupos = state.grupos.map(g => `<option value="${g}">${g}</option>`).join('');
   document.getElementById('select-grupo').innerHTML = `<option value="todos">Todos os Grupos</option>${optGrupos}`;
   document.getElementById('report-grupo').innerHTML = `<option value="todos">Todos os Grupos</option>${optGrupos}`;
   document.getElementById('pessoa-grupo').innerHTML = optGrupos;
   
-  // Tabela de Grupos
   const counts = {};
   state.pessoas.forEach(p => { counts[p.grupo] = (counts[p.grupo] || 0) + 1; });
   document.getElementById('tbody-grupos').innerHTML = state.grupos.map(g => 
@@ -178,7 +193,6 @@ async function loadGrupos() {
 async function loadPessoas() {
   const snap = await getDocs(collection(db, 'pessoas'));
   if (snap.empty) {
-    // Fallback: Se estiver vazio, não popula automaticamente para não dar erro de grupo
     state.pessoas = [];
   } else {
     state.pessoas = snap.docs.map(d => ({...d.data(), id: parseInt(d.id)})).sort((a,b)=>a.nome.localeCompare(b.nome));
@@ -188,6 +202,7 @@ async function loadPessoas() {
 
 function renderPessoasList() {
   const tbody = document.getElementById('tbody-pessoas');
+  if(!tbody) return;
   tbody.innerHTML = state.pessoas.map(p => `
     <tr><td>${p.nome}</td><td>${p.grupo}</td><td>${p.situacao}</td>
     <td style="text-align:right;"><button class="btn btn-outline btn-sm" onclick="window.abrirModalPessoa(${p.id})">Editar</button></td></tr>
@@ -267,6 +282,7 @@ async function loadChamada() {
 
 function renderPeople() {
   const container = document.getElementById('lista-pessoas');
+  if(!container) return;
   const search = (document.getElementById('input-search')?.value || '').toLowerCase().trim();
   let people = state.pessoas.filter(p => {
     if (state.grupoView !== 'todos' && p.grupo !== state.grupoView) return false;
@@ -293,6 +309,7 @@ function renderPeople() {
 window.togglePerson = async function(id) {
   if (state.user.role !== 'admin') { showToast("Apenas admin pode alterar."); return; }
   const person = state.pessoas.find(p => p.id === id);
+  if(!person) return;
   const wasPresent = state.presentes.has(id);
   if (wasPresent) state.presentes.delete(id); else state.presentes.add(id);
   
@@ -424,8 +441,8 @@ async function loadReports() {
   const q = query(collection(db, 'chamadas'), where('data', '>=', `${year}-01-01`), where('data', '<=', `${year}-12-31`));
   const snap = await getDocs(q);
   const raw = snap.docs.map(d => d.data());
+  reportCacheRaw = raw;
   
-  // Filtros
   const grupoFilter = document.getElementById('report-grupo').value;
   let filtered = raw;
   if (grupoFilter !== 'todos') filtered = filtered.filter(c => c.grupo === grupoFilter);
@@ -492,20 +509,22 @@ window.mudarMesCalendario = (delta) => {
   state.calMonth += delta;
   if (state.calMonth > 11) { state.calMonth = 0; state.calYear++; }
   if (state.calMonth < 0) { state.calMonth = 11; state.calYear--; }
-  loadReports();
+  renderCalendarIndividual(reportCacheRaw);
 }
 
-async function renderCalendarIndividual(raw) {
-  const personId = parseInt(document.getElementById('select-pessoa-individual').value);
+function renderCalendarIndividual(raw) {
+  const sel = document.getElementById('select-pessoa-individual');
+  if(!sel) return;
+  const personId = parseInt(sel.value);
   if(!personId) return;
   const person = state.pessoas.find(p => p.id === personId);
+  if(!person) return;
   
   const year = state.calYear;
   const month = state.calMonth;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const firstDay = new Date(year, month, 1).getDay();
   
-  // Filtra as chamadas do mês para o grupo dessa pessoa
   const monthStr = String(month + 1).padStart(2, '0');
   const prefix = `${year}-${monthStr}`;
   
@@ -542,23 +561,28 @@ async function renderCalendarIndividual(raw) {
   document.getElementById('relatorio-individual').innerHTML = html;
 }
 
+function formatDate(iso) {
+  if(!iso) return '';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
 // =========================================================
-// INICIALIZAÇÃO GERAL
+// INICIALIZAÇÃO GERAL E LISTENERS
 // =========================================================
 async function loadDadosIniciais() {
   await loadGrupos();
   await loadPessoas();
-  document.getElementById('report-year').innerHTML = [2026, 2027, 2028].map(y => `<option value="${y}" ${y===new Date().getFullYear()?'selected':''}>${y}</option>`).join('');
+  document.getElementById('report-year').innerHTML = [2025, 2026, 2027, 2028].map(y => `<option value="${y}" ${y===new Date().getFullYear()?'selected':''}>${y}</option>`).join('');
   document.getElementById('months-grid').innerHTML = MESES.map((m, i) => `<button class="month-chip" data-month="${i+1}">${m}</button>`).join('');
   
   document.getElementById('input-data').value = state.data;
   document.getElementById('select-culto').innerHTML = CULTOS.map(c => `<option value="${c}">${c}</option>`).join('');
   
   loadChamada();
-  loadUsuarios();
+  if(state.user.role === 'admin') loadUsuarios();
 }
 
-// Event Listeners Estáticos
 document.getElementById('input-data').addEventListener('change', (e) => { state.data = e.target.value; loadChamada(); });
 document.getElementById('select-culto').addEventListener('change', (e) => { state.culto = e.target.value; loadChamada(); });
 document.getElementById('select-grupo').addEventListener('change', (e) => { state.grupoView = e.target.value; loadChamada(); });
@@ -568,7 +592,6 @@ document.getElementById('select-pessoa-individual').addEventListener('change', (
 document.getElementById('report-year').addEventListener('change', loadReports);
 document.getElementById('report-grupo').addEventListener('change', loadReports);
 
-let reportCacheRaw = [];
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
   t.classList.add('active');
@@ -580,7 +603,6 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
   if (t.dataset.tab === 'relatorios') loadReports();
 }));
 
-// Botão de ocultar ranking
 document.getElementById('btn-toggle-ranking').addEventListener('click', (e) => {
   const c = document.getElementById('ranking-content');
   c.hidden = !c.hidden;
