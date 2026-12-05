@@ -123,7 +123,7 @@ window.abrirModalGrupo = () => {
 window.salvarGrupo = async function() {
   let nome = document.getElementById('grupo-nome').value.trim();
   if(!nome) return;
-  if(nome.startsWith('Grupo ')) nome = nome.replace('Grupo ', ''); // Limpa o nome
+  if(nome.startsWith('Grupo ')) nome = nome.replace('Grupo ', '');
   await setDoc(doc(db, 'grupos', nome), { nome });
   window.closeModal('modal-grupo');
   await loadGrupos();
@@ -144,8 +144,6 @@ async function loadGrupos() {
   document.getElementById('select-grupo').innerHTML = `<option value="todos">Todos os Grupos</option>${optGrupos}`;
   document.getElementById('report-grupo').innerHTML = `<option value="todos">Todos os Grupos</option>${optGrupos}`;
   document.getElementById('pessoa-grupo').innerHTML = optGrupos;
-  
-  renderGruposList();
 }
 
 function renderGruposList() {
@@ -166,7 +164,6 @@ function renderGruposList() {
   }
 }
 
-// NOVO: Abrir a lista de membros do grupo
 window.abrirModalListaGrupo = function(grupo) {
   document.getElementById('modal-lista-grupo-title').textContent = `Membros do Grupo ${grupo}`;
   const membros = state.pessoas.filter(p => p.grupo === grupo);
@@ -212,9 +209,11 @@ window.abrirModalPessoa = function(id = null) {
     document.getElementById('pessoa-categoria').value = p.categoria;
     document.getElementById('pessoa-situacao').value = p.situacao;
     document.getElementById('pessoa-sexo').value = p.sexo;
+    document.getElementById('pessoa-data-entrada').value = p.dataEntrada || '';
   } else {
     document.getElementById('pessoa-id').value = '';
     document.getElementById('pessoa-nome').value = '';
+    document.getElementById('pessoa-data-entrada').value = new Date().toISOString().split('T')[0];
   }
   document.getElementById('modal-pessoa').classList.add('show');
 }
@@ -228,7 +227,8 @@ window.salvarPessoa = async function() {
     nome: nome, grupo: document.getElementById('pessoa-grupo').value,
     categoria: document.getElementById('pessoa-categoria').value,
     situacao: document.getElementById('pessoa-situacao').value,
-    sexo: document.getElementById('pessoa-sexo').value
+    sexo: document.getElementById('pessoa-sexo').value,
+    dataEntrada: document.getElementById('pessoa-data-entrada').value || '2026-10-25' // Fallback
   };
   await setDoc(doc(db, 'pessoas', String(p.id)), p, { merge: true });
   await loadPessoas(); 
@@ -237,7 +237,7 @@ window.salvarPessoa = async function() {
 }
 
 // =========================================================
-// DETALHES DO MEMBRO (FREQUÊNCIA)
+// DETALHES DO MEMBRO
 // =========================================================
 window.abrirModalDetalheMembro = async function(id) {
   state.modalMembroId = id;
@@ -254,11 +254,14 @@ async function carregarFrequenciaMembro() {
   document.getElementById('modal-detalhe-membro-title').textContent = person.nome;
   document.getElementById('detalhe-membro-info').innerHTML = `Grupo ${person.grupo} | ${person.categoria}`;
 
-  // Busca todas as chamadas do grupo da pessoa
   const q = query(collection(db, 'chamadas'), where('grupo', '==', person.grupo));
   const snap = await getDocs(q);
-  const chamadas = snap.docs.map(d => d.data());
+  let chamadas = snap.docs.map(d => d.data());
   
+  // FILTRO DE DATA DE ENTRADA
+  const inicio = person.dataEntrada || '2026-10-25';
+  chamadas = chamadas.filter(c => c.data >= inicio);
+
   const agrupadas = agruparChamadas(chamadas);
   const totalSessoes = agrupadas.length;
   let totalPresente = 0;
@@ -308,9 +311,22 @@ function renderCalendarioMembro(agrupadas, personId) {
     if (dayCalls.length === 0) {
       html += `<div class="calendar-day no-service">${d}</div>`;
     } else {
-      const wasPresent = dayCalls.some(c => c.presentes.has(personId));
-      if (wasPresent) html += `<div class="calendar-day present">${d}</div>`;
-      else html += `<div class="calendar-day absent">${d}</div>`;
+      const hasEBD = dayCalls.some(c => c.culto === 'EBD');
+      const hasDom = dayCalls.some(c => c.culto === 'Domingo');
+      const presentEBD = hasEBD && dayCalls.find(c => c.culto === 'EBD').presentes.has(personId);
+      const presentDom = hasDom && dayCalls.find(c => c.culto === 'Domingo').presentes.has(personId);
+
+      if (hasEBD && hasDom) {
+        if (presentEBD && presentDom) html += `<div class="calendar-day split-both">${d}</div>`;
+        else if (presentEBD && !presentDom) html += `<div class="calendar-day split-ebd">${d}</div>`;
+        else if (!presentEBD && presentDom) html += `<div class="calendar-day split-dom">${d}</div>`;
+        else html += `<div class="calendar-day absent">${d}</div>`;
+      } else {
+        // Dia com apenas um culto
+        const wasPresent = dayCalls.some(c => c.presentes.has(personId));
+        if (wasPresent) html += `<div class="calendar-day present">${d}</div>`;
+        else html += `<div class="calendar-day absent">${d}</div>`;
+      }
     }
   }
   html += `</div>`;
@@ -325,7 +341,9 @@ window.mudarMesMembro = async (delta) => {
   const person = state.pessoas.find(p => p.id === state.modalMembroId);
   const q = query(collection(db, 'chamadas'), where('grupo', '==', person.grupo));
   const snap = await getDocs(q);
-  renderCalendarioMembro(agruparChamadas(snap.docs.map(d=>d.data())), person.id);
+  let chamadas = snap.docs.map(d=>d.data());
+  chamadas = chamadas.filter(c => c.data >= (person.dataEntrada || '2026-10-25'));
+  renderCalendarioMembro(agruparChamadas(chamadas), person.id);
 }
 
 // =========================================================
@@ -433,7 +451,6 @@ window.abrirModalHistorico = async (data, culto) => {
   state.editHistData = data; state.editHistCulto = culto;
   document.getElementById('modal-hist-title').textContent = `${formatDate(data)} - ${culto}`;
   
-  // Preenche o select de filtro com as opções corretas
   const selFiltro = document.getElementById('hist-filtro');
   let opcoes = `<option value="todos">Mostrar Todos</option>`;
   state.grupos.forEach(g => opcoes += `<option value="${g}">Apenas Grupo ${g}</option>`);
@@ -461,7 +478,6 @@ window.renderHistModalPeople = () => {
   
   let people = state.pessoas;
   if (filtro !== 'todos') {
-    // Se for um grupo (ex: "01"), filtra pelo grupo. Se for letra (V, S), filtra por classe.
     if (state.grupos.includes(filtro)) people = people.filter(p => p.grupo === filtro);
     else people = people.filter(p => getClasse(p) === filtro);
   }
@@ -568,9 +584,7 @@ async function loadReports() {
 
   // 2. Relatório EBD vs Domingo
   const domingos = agrupados.filter(c => c.culto === 'Domingo').sort((a,b) => a.data.localeCompare(b.data));
-  let totalDomingo = 0;
-  let totalFaltaram = 0;
-  let rowsHtml = '';
+  let totalDomingo = 0, totalFaltaram = 0, rowsHtml = '';
 
   domingos.forEach(dom => {
     const ebd = agrupados.find(c => c.data === dom.data && c.culto === 'EBD');
@@ -578,20 +592,12 @@ async function loadReports() {
       let faltaram = 0;
       dom.presentes.forEach(id => { if (!ebd.presentes.has(id)) faltaram++; });
       const perc = dom.presentes.size === 0 ? 0 : ((faltaram / dom.presentes.size) * 100).toFixed(1);
-      totalDomingo += dom.presentes.size;
-      totalFaltaram += faltaram;
-
-      rowsHtml += `<tr>
-        <td>${formatDate(dom.data)}</td>
-        <td>${ebd.presentes.size}</td>
-        <td>${dom.presentes.size}</td>
-        <td style="color:var(--red); font-weight:bold;">${faltaram} (${perc}%)</td>
-      </tr>`;
+      totalDomingo += dom.presentes.size; totalFaltaram += faltaram;
+      rowsHtml += `<tr><td>${formatDate(dom.data)}</td><td>${ebd.presentes.size}</td><td>${dom.presentes.size}</td><td style="color:var(--red); font-weight:bold;">${faltaram} (${perc}%)</td></tr>`;
     }
   });
 
   const mediaPerc = totalDomingo === 0 ? 0 : ((totalFaltaram / totalDomingo) * 100).toFixed(1);
-
   document.getElementById('relatorio-ebd-domingo').innerHTML = `
     <div style="background:#f9f9f9; padding:12px; border-radius:8px; margin-bottom:12px; text-align:center;">
       <div style="font-size:24px; font-weight:bold; color:var(--red);">${mediaPerc}%</div>
@@ -602,8 +608,7 @@ async function loadReports() {
         <thead><tr><th>Data</th><th>EBD</th><th>Domingo</th><th>Faltaram EBD</th></tr></thead>
         <tbody>${rowsHtml.length ? rowsHtml : '<tr><td colspan="4" style="text-align:center;">Sem dados no período.</td></tr>'}</tbody>
       </table>
-    </div>
-  `;
+    </div>`;
 
   // 3. Ranking
   const sessoesPorGrupo = {};
@@ -611,13 +616,21 @@ async function loadReports() {
   filtered.forEach(ch => { if(sessoesPorGrupo[ch.grupo] !== undefined) sessoesPorGrupo[ch.grupo]++; });
   
   const stats = {};
-  state.pessoas.forEach(p => stats[p.id] = { pessoa: p, attended: 0, total: sessoesPorGrupo[p.grupo] || 0 });
+  state.pessoas.forEach(p => stats[p.id] = { pessoa: p, attended: 0, total: 0 });
+  
   filtered.forEach(ch => ch.presentes.forEach(id => { if(stats[id]) stats[id].attended++; }));
+  
+  Object.values(stats).forEach(s => {
+    const p = s.pessoa;
+    const inicio = p.dataEntrada || '2026-10-25';
+    // Conta quantas sessões o grupo teve DEPOIS que a pessoa entrou
+    s.total = filtered.filter(c => c.grupo === p.grupo && c.data >= inicio).length;
+  });
   
   state.rankingData = Object.values(stats).map(s => ({ ...s, rate: s.total > 0 ? (s.attended / s.total * 100) : 0 }));
   window.sortRanking(state.sortRankingCol, state.sortRankingDir);
   
-  // 4. Preenche Select Individual e Calendário
+  // 4. Preenche Select Individual
   const sel = document.getElementById('select-pessoa-individual');
   const current = sel.value;
   sel.innerHTML = state.pessoas.map(p => `<option value="${p.id}">${p.nome} (Grupo ${p.grupo})</option>`).join('');
@@ -645,11 +658,11 @@ function renderCalendarIndividual(raw) {
   const month = state.calMonth;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const firstDay = new Date(year, month, 1).getDay();
-  
   const monthStr = String(month + 1).padStart(2, '0');
   const prefix = `${year}-${monthStr}`;
   
-  const chamadas = raw.filter(c => c.data.startsWith(prefix) && c.grupo === person.grupo);
+  let chamadas = raw.filter(c => c.data.startsWith(prefix) && c.grupo === person.grupo);
+  chamadas = chamadas.filter(c => c.data >= (person.dataEntrada || '2026-10-25'));
   const agrupadas = agruparChamadas(chamadas);
   
   let html = `
@@ -672,9 +685,21 @@ function renderCalendarIndividual(raw) {
     if (dayCalls.length === 0) {
       html += `<div class="calendar-day no-service">${d}</div>`;
     } else {
-      const wasPresent = dayCalls.some(c => c.presentes.has(personId));
-      if (wasPresent) html += `<div class="calendar-day present">${d}</div>`;
-      else html += `<div class="calendar-day absent">${d}</div>`;
+      const hasEBD = dayCalls.some(c => c.culto === 'EBD');
+      const hasDom = dayCalls.some(c => c.culto === 'Domingo');
+      const presentEBD = hasEBD && dayCalls.find(c => c.culto === 'EBD').presentes.has(personId);
+      const presentDom = hasDom && dayCalls.find(c => c.culto === 'Domingo').presentes.has(personId);
+
+      if (hasEBD && hasDom) {
+        if (presentEBD && presentDom) html += `<div class="calendar-day split-both">${d}</div>`;
+        else if (presentEBD && !presentDom) html += `<div class="calendar-day split-ebd">${d}</div>`;
+        else if (!presentEBD && presentDom) html += `<div class="calendar-day split-dom">${d}</div>`;
+        else html += `<div class="calendar-day absent">${d}</div>`;
+      } else {
+        const wasPresent = dayCalls.some(c => c.presentes.has(personId));
+        if (wasPresent) html += `<div class="calendar-day present">${d}</div>`;
+        else html += `<div class="calendar-day absent">${d}</div>`;
+      }
     }
   }
   html += `</div>`;
@@ -688,11 +713,12 @@ function formatDate(iso) {
 }
 
 // =========================================================
-// INICIALIZAÇÃO GERAL E LISTENERS
+// INICIALIZAÇÃO
 // =========================================================
 async function loadDadosIniciais() {
   await loadGrupos(); 
   await loadPessoas(); 
+  renderGruposList(); // <--- CORREÇÃO DA CONTAGEM AQUI
   
   document.getElementById('report-year').innerHTML = [2025, 2026, 2027, 2028].map(y => `<option value="${y}" ${y===new Date().getFullYear()?'selected':''}>${y}</option>`).join('');
   
