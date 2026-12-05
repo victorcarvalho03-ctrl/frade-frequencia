@@ -56,13 +56,10 @@ window.fazerLogin = async function() {
     } else {
       err.textContent = "Erro: " + e.message;
     }
-    console.error("Erro no login:", e);
   }
 }
 
-window.fazerLogout = function() {
-  signOut(auth);
-}
+window.fazerLogout = function() { signOut(auth); }
 
 onAuthStateChanged(auth, async (user) => {
   if (user) {
@@ -89,7 +86,7 @@ onAuthStateChanged(auth, async (user) => {
 
       await loadDadosIniciais();
     } catch (e) {
-      console.error("Erro ao buscar permissões:", e);
+      console.error(e);
       alert("Erro ao carregar dados. Verifique as regras do Firestore.");
       signOut(auth);
     }
@@ -119,16 +116,13 @@ window.salvarUsuario = async function() {
     const secondaryApp = initializeApp(FIREBASE_CONFIG, "Secondary");
     const secondaryAuth = getAuth(secondaryApp);
     const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, senha);
-    const newUid = userCredential.user.uid;
-    await setDoc(doc(db, 'usuarios', newUid), { email, role });
+    await setDoc(doc(db, 'usuarios', userCredential.user.uid), { email, role });
     await signOut(secondaryAuth);
     await deleteApp(secondaryApp);
     alert("Usuário criado com sucesso!");
     window.closeModal('modal-usuario');
     loadUsuarios();
-  } catch (e) {
-    alert("Erro ao criar usuário: " + e.message);
-  }
+  } catch (e) { alert("Erro ao criar usuário: " + e.message); }
 }
 
 async function loadUsuarios() {
@@ -140,7 +134,7 @@ async function loadUsuarios() {
 }
 
 // =========================================================
-// GESTÃO DE GRUPOS
+// GESTÃO DE GRUPOS (COM MIGRAÇÃO DE NOMES)
 // =========================================================
 window.abrirModalGrupo = () => {
   document.getElementById('grupo-nome').value = '';
@@ -152,28 +146,52 @@ window.salvarGrupo = async function() {
   if(!nome) return;
   await setDoc(doc(db, 'grupos', nome), { nome });
   window.closeModal('modal-grupo');
-  await loadGrupos(); // Recarrega os grupos e atualiza a lista
+  await loadGrupos();
 }
 
 async function loadGrupos() {
-  const snap = await getDocs(collection(db, 'grupos'));
-  if (snap.empty) {
-    await setDoc(doc(db, 'grupos', 'Grupo 01'), { nome: 'Grupo 01' });
-    await setDoc(doc(db, 'grupos', 'Grupo 02'), { nome: 'Grupo 02' });
-    state.grupos = ['Grupo 01', 'Grupo 02'];
-  } else {
-    state.grupos = snap.docs.map(d => d.data().nome).sort();
-  }
+  let snap = await getDocs(collection(db, 'grupos'));
   
-  const optGrupos = state.grupos.map(g => `<option value="${g}">${g}</option>`).join('');
+  // Se o banco estiver vazio, cria o padrão "01" e "02"
+  if (snap.empty) {
+    await setDoc(doc(db, 'grupos', '01'), { nome: '01' });
+    await setDoc(doc(db, 'grupos', '02'), { nome: '02' });
+    snap = await getDocs(collection(db, 'grupos'));
+  }
+
+  let list = snap.docs.map(d => d.data().nome).sort();
+  let needsReload = false;
+
+  // MIGRAÇÃO: Se encontrar "Grupo 01" ou "Grupo 02", renomeia para "01" e "02" para arrumar a bagunça
+  for (let g of list) {
+    if (g.startsWith('Grupo ')) {
+      const cleanName = g.replace('Grupo ', '').trim();
+      await setDoc(doc(db, 'grupos', cleanName), { nome: cleanName });
+      await deleteDoc(doc(db, 'grupos', g));
+      
+      const peopleSnap = await getDocs(query(collection(db, 'pessoas'), where('grupo', '==', g)));
+      for (const pDoc of peopleSnap.docs) {
+        await updateDoc(doc(db, 'pessoas', pDoc.id), { grupo: cleanName });
+      }
+      needsReload = true;
+    }
+  }
+
+  if (needsReload) {
+    snap = await getDocs(collection(db, 'grupos'));
+    list = snap.docs.map(d => d.data().nome).sort();
+  }
+
+  state.grupos = list;
+  
+  const optGrupos = state.grupos.map(g => `<option value="${g}">Grupo ${g}</option>`).join('');
   document.getElementById('select-grupo').innerHTML = `<option value="todos">Todos os Grupos</option>${optGrupos}`;
   document.getElementById('report-grupo').innerHTML = `<option value="todos">Todos os Grupos</option>${optGrupos}`;
   document.getElementById('pessoa-grupo').innerHTML = optGrupos;
   
-  renderGruposList(); // Atualiza a contagem
+  renderGruposList();
 }
 
-// Função separada para desenhar a lista de grupos
 function renderGruposList() {
   const counts = {};
   state.pessoas.forEach(p => { counts[p.grupo] = (counts[p.grupo] || 0) + 1; });
@@ -181,7 +199,7 @@ function renderGruposList() {
   const tbody = document.getElementById('tbody-grupos');
   if(tbody) {
     tbody.innerHTML = state.grupos.map(g => 
-      `<tr><td>${g}</td><td>${counts[g] || 0} membros</td><td style="text-align:right;">-</td></tr>`
+      `<tr><td>Grupo ${g}</td><td>${counts[g] || 0} membros</td><td style="text-align:right;">-</td></tr>`
     ).join('');
   }
 }
@@ -203,7 +221,7 @@ function renderPessoasList() {
   const tbody = document.getElementById('tbody-pessoas');
   if(!tbody) return;
   tbody.innerHTML = state.pessoas.map(p => `
-    <tr><td>${p.nome}</td><td>${p.grupo}</td><td>${p.situacao}</td>
+    <tr><td>${p.nome}</td><td>Grupo ${p.grupo}</td><td>${p.situacao}</td>
     <td style="text-align:right;"><button class="btn btn-outline btn-sm" onclick="window.abrirModalPessoa(${p.id})">Editar</button></td></tr>
   `).join('');
 }
@@ -237,8 +255,8 @@ window.salvarPessoa = async function() {
     sexo: document.getElementById('pessoa-sexo').value
   };
   await setDoc(doc(db, 'pessoas', String(p.id)), p, { merge: true });
-  await loadPessoas(); // Recarrega as pessoas
-  renderGruposList(); // ATUALIZA A CONTAGEM DE GRUPOS AQUI!
+  await loadPessoas(); 
+  renderGruposList(); 
   window.closeModal('modal-pessoa');
 }
 
@@ -297,7 +315,7 @@ function renderPeople() {
     let badgeClass = p.situacao === 'Visitante Frequente' ? 'visitante' : (p.categoria.startsWith('Criança') ? 'crianca' : '');
     return `<div class="person ${present ? 'present' : ''}" data-id="${p.id}" onclick="window.togglePerson(${p.id})">
       <div class="check">${present ? '✓' : ''}</div>
-      <div class="info"><div class="name">${p.nome}</div><div class="meta">${p.grupo} · ${p.categoria}</div></div>
+      <div class="info"><div class="name">${p.nome}</div><div class="meta">Grupo ${p.grupo} · ${p.categoria}</div></div>
       <span class="badge ${badgeClass}">${badge}</span>
     </div>`;
   }).join('');
@@ -364,13 +382,18 @@ window.renderHistModalPeople = () => {
   const container = document.getElementById('hist-edit').hidden ? document.getElementById('hist-view') : document.getElementById('hist-edit');
   const filtro = document.getElementById('hist-filtro').value;
   const isEditing = !document.getElementById('hist-edit').hidden;
+  
   let people = state.pessoas;
-  if (filtro !== 'todos') people = people.filter(p => p.grupo === filtro || getClasse(p) === filtro);
+  // CORREÇÃO DO FILTRO AQUI: Compara os valores corretos "01", "02", etc.
+  if (filtro !== 'todos') {
+    people = people.filter(p => p.grupo === filtro || getClasse(p) === filtro);
+  }
+
   container.innerHTML = people.map(p => {
     const present = state.editHistPresentes.has(p.id);
     return `<div class="person ${present ? 'present' : 'absent-view'}" ${isEditing ? `onclick="window.toggleHistEdit(${p.id})"` : ''}>
       <div class="check">${present ? '✓' : '✗'}</div>
-      <div class="info"><div class="name">${p.nome}</div><div class="meta">${p.grupo} · ${p.categoria}</div></div>
+      <div class="info"><div class="name">${p.nome}</div><div class="meta">Grupo ${p.grupo} · ${p.categoria}</div></div>
     </div>`;
   }).join('');
 }
@@ -431,7 +454,7 @@ window.sortRanking = (col, dir = null) => {
 
 function renderRankingTable() {
   document.getElementById('tbody-ranking').innerHTML = state.rankingData.map(s => `
-    <tr><td>${s.pessoa.nome}</td><td>${s.pessoa.grupo}</td>
+    <tr><td>${s.pessoa.nome}</td><td>Grupo ${s.pessoa.grupo}</td>
     <td style="font-weight:700; color:${s.rate < 50 ? '#c8102e' : '#1f7a3f'};">${s.rate.toFixed(0)}%</td></tr>
   `).join('');
 }
@@ -443,9 +466,16 @@ async function loadReports() {
   const raw = snap.docs.map(d => d.data());
   reportCacheRaw = raw;
   
+  // Filtro de Grupo
   const grupoFilter = document.getElementById('report-grupo').value;
   let filtered = raw;
   if (grupoFilter !== 'todos') filtered = filtered.filter(c => c.grupo === grupoFilter);
+  
+  // Filtro de Meses (CORRIGIDO)
+  const selectedMonths = [...document.querySelectorAll('.month-chip.selected')].map(el => parseInt(el.dataset.month));
+  if (selectedMonths.length > 0) {
+    filtered = filtered.filter(c => selectedMonths.includes(parseInt(c.data.slice(5, 7))));
+  }
   
   const agrupados = agruparChamadas(filtered);
   
@@ -461,26 +491,43 @@ async function loadReports() {
     options: { responsive: true, maintainAspectRatio: false }
   });
 
-  // 2. Relatório EBD vs Domingo
-  const domingos = agrupados.filter(c => c.culto === 'Domingo');
-  let faltantesEBD = new Set();
+  // 2. Relatório EBD vs Domingo (TABELA NOVA)
+  const domingos = agrupados.filter(c => c.culto === 'Domingo').sort((a,b) => a.data.localeCompare(b.data));
+  let totalDomingo = 0;
+  let totalFaltaram = 0;
+  let rowsHtml = '';
+
   domingos.forEach(dom => {
     const ebd = agrupados.find(c => c.data === dom.data && c.culto === 'EBD');
     if (ebd) {
-      dom.presentes.forEach(id => { if (!ebd.presentes.has(id)) faltantesEBD.add(id); });
+      let faltaram = 0;
+      dom.presentes.forEach(id => { if (!ebd.presentes.has(id)) faltaram++; });
+      const perc = dom.presentes.size === 0 ? 0 : ((faltaram / dom.presentes.size) * 100).toFixed(1);
+      
+      totalDomingo += dom.presentes.size;
+      totalFaltaram += faltaram;
+
+      rowsHtml += `<tr>
+        <td>${formatDate(dom.data)}</td>
+        <td>${ebd.presentes.size}</td>
+        <td>${dom.presentes.size}</td>
+        <td style="color:var(--red); font-weight:bold;">${faltaram} (${perc}%)</td>
+      </tr>`;
     }
   });
-  
-  const totalDomingo = domingos.reduce((acc, d) => acc + d.presentes.size, 0);
-  const percFaltantes = totalDomingo === 0 ? 0 : ((faltantesEBD.size / totalDomingo) * 100).toFixed(1);
-  
+
+  const mediaPerc = totalDomingo === 0 ? 0 : ((totalFaltaram / totalDomingo) * 100).toFixed(1);
+
   document.getElementById('relatorio-ebd-domingo').innerHTML = `
-    <div style="background:#f9f9f9; padding:12px; border-radius:8px; margin-bottom:10px;">
-      <div style="font-size:20px; font-weight:bold; color:var(--red);">${percFaltantes}%</div>
-      <div style="font-size:12px; color:var(--muted);">${faltantesEBD.size} pessoas faltaram à EBD, de ${totalDomingo} presentes totais no Domingo.</div>
+    <div style="background:#f9f9f9; padding:12px; border-radius:8px; margin-bottom:12px; text-align:center;">
+      <div style="font-size:24px; font-weight:bold; color:var(--red);">${mediaPerc}%</div>
+      <div style="font-size:12px; color:var(--muted);">Média de pessoas que vão ao Domingo mas faltam na EBD</div>
     </div>
-    <div style="max-height:150px; overflow-y:auto; font-size:13px;">
-      ${Array.from(faltantesEBD).map(id => `<div>• ${state.pessoas.find(p => p.id === id)?.nome || id}</div>`).join('')}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Data</th><th>EBD</th><th>Domingo</th><th>Faltaram EBD</th></tr></thead>
+        <tbody>${rowsHtml.length ? rowsHtml : '<tr><td colspan="4" style="text-align:center;">Sem dados de EBD e Domingo no período.</td></tr>'}</tbody>
+      </table>
     </div>
   `;
 
@@ -499,7 +546,7 @@ async function loadReports() {
   // 4. Preenche Select Individual e Calendário
   const sel = document.getElementById('select-pessoa-individual');
   const current = sel.value;
-  sel.innerHTML = state.pessoas.map(p => `<option value="${p.id}">${p.nome} (${p.grupo})</option>`).join('');
+  sel.innerHTML = state.pessoas.map(p => `<option value="${p.id}">${p.nome} (Grupo ${p.grupo})</option>`).join('');
   if(current) sel.value = current;
   
   renderCalendarIndividual(raw);
@@ -528,6 +575,7 @@ function renderCalendarIndividual(raw) {
   const monthStr = String(month + 1).padStart(2, '0');
   const prefix = `${year}-${monthStr}`;
   
+  // CORREÇÃO AQUI: Busca no raw global e confere o grupo da pessoa
   const chamadas = raw.filter(c => c.data.startsWith(prefix) && c.grupo === person.grupo);
   const agrupadas = agruparChamadas(chamadas);
   
@@ -571,12 +619,20 @@ function formatDate(iso) {
 // INICIALIZAÇÃO GERAL E LISTENERS
 // =========================================================
 async function loadDadosIniciais() {
-  // CORREÇÃO AQUI: Carrega as pessoas ANTES de montar a tela de grupos
-  await loadGrupos(); 
-  await loadPessoas(); 
+  await loadGrupos(); // 1. Carrega e organiza os grupos
+  await loadPessoas(); // 2. Carrega as pessoas
   
   document.getElementById('report-year').innerHTML = [2025, 2026, 2027, 2028].map(y => `<option value="${y}" ${y===new Date().getFullYear()?'selected':''}>${y}</option>`).join('');
-  document.getElementById('months-grid').innerHTML = MESES.map((m, i) => `<button class="month-chip" data-month="${i+1}">${m}</button>`).join('');
+  
+  // Adiciona o evento de clique nos meses
+  const monthsGrid = document.getElementById('months-grid');
+  monthsGrid.innerHTML = MESES.map((m, i) => `<button class="month-chip" data-month="${i+1}">${m}</button>`).join('');
+  monthsGrid.querySelectorAll('.month-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      chip.classList.toggle('selected');
+      loadReports(); // Recarrega os relatórios com o filtro
+    });
+  });
   
   document.getElementById('input-data').value = state.data;
   document.getElementById('select-culto').innerHTML = CULTOS.map(c => `<option value="${c}">${c}</option>`).join('');
