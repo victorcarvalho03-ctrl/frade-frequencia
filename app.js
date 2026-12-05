@@ -1,8 +1,8 @@
 // =========================================================
 // CONFIGURAÇÃO DO FIREBASE
 // =========================================================
-const FIREBASE_CONFIG = {
-  apiKey: "AIzaSyABxiZQidSIUDMH7kQqHOaAwbTNNCUxTDY",
+const firebaseConfig = {
+  apiKey: "AIzaSyABxiZQIdSIUDMH7kQqHOaAwbTNNcUxTDY",
   authDomain: "frade-frequencia.firebaseapp.com",
   projectId: "frade-frequencia",
   storageBucket: "frade-frequencia.firebasestorage.app",
