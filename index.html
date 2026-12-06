@@ -72,9 +72,29 @@
         <div class="section-title">Meses (vazio = ano todo)</div>
         <div class="months-grid" id="months-grid"></div>
       </div>
-      <div class="chart-container"><h3>Média de Presença por Culto</h3><canvas id="chart-culto"></canvas></div>
-      <div class="chart-container"><h3>EBD vs Domingo (Noite)</h3><div id="relatorio-ebd-domingo"></div></div>
-      <div class="chart-container"><h3>Relatório Individual</h3><select id="select-pessoa-individual" class="select-inline"></select><div id="relatorio-individual"></div></div>
+
+      <div class="chart-container">
+        <h3>Média de Presença por Culto</h3>
+        <canvas id="chart-culto"></canvas>
+      </div>
+
+      <div class="chart-container">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <h3 style="margin:0;">EBD vs Domingo (Noite)</h3>
+          <button class="btn btn-outline btn-sm" id="btn-toggle-ebd">Ocultar</button>
+        </div>
+        <div id="ebd-content">
+          <div class="section-title" style="margin-top:0;">Pessoas que vão ao Domingo, mas faltam na EBD do mesmo dia</div>
+          <div id="relatorio-ebd-domingo"></div>
+        </div>
+      </div>
+
+      <div class="chart-container">
+        <h3>Relatório Individual</h3>
+        <select id="select-pessoa-individual" class="select-inline"></select>
+        <div id="relatorio-individual"></div>
+      </div>
+
       <div class="chart-container">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
           <h3 style="margin:0;">Ranking de Frequência</h3>
@@ -219,7 +239,13 @@
       <div class="modal-header"><h3 id="modal-detalhe-membro-title">Frequência</h3><button class="modal-close" onclick="window.closeModal('modal-detalhe-membro')">×</button></div>
       <div class="modal-body">
         <div id="detalhe-membro-info" style="margin-bottom:12px;font-size:14px;font-weight:bold;text-align:center;"></div>
-        <div id="detalhe-membro-stats" style="display:flex; justify-content:space-around; margin-bottom:20px; text-align:center;"></div>
+        
+        <!-- NOVO: Frequência Total -->
+        <div id="detalhe-membro-stats" style="display:flex; justify-content:space-around; margin-bottom:12px; text-align:center;"></div>
+        
+        <!-- NOVO: Frequência do Mês -->
+        <div id="detalhe-membro-stats-mes" style="display:flex; justify-content:space-around; margin-bottom:20px; text-align:center;"></div>
+        
         <div id="detalhe-membro-calendario"></div>
       </div>
     </div>
