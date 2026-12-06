@@ -11,7 +11,7 @@ const FIREBASE_CONFIG = {
 };
 
 import { initializeApp, getApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, createUserWithEmailAndPassword } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, createUserWithEmailAndPassword, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
 const app = initializeApp(FIREBASE_CONFIG);
@@ -22,14 +22,9 @@ const CULTOS = ["EBD", "Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sáb
 const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 
 const state = {
-  user: null,
-  grupos: [],
-  pessoas: [],
-  data: new Date().toISOString().split('T')[0],
-  culto: CULTOS[0],
-  grupoView: 'todos',
-  catView: 'todas',
-  presentes: new Set(),
+  user: null, grupos: [], pessoas: [],
+  data: new Date().toISOString().split('T')[0], culto: CULTOS[0],
+  grupoView: 'todos', catView: 'todas', presentes: new Set(),
   editHistData: null, editHistCulto: null, editHistPresentes: new Set(),
   rankingData: [], sortRankingCol: 'rate', sortRankingDir: 'desc',
   calYear: new Date().getFullYear(), calMonth: new Date().getMonth(),
@@ -60,9 +55,15 @@ onAuthStateChanged(auth, async (user) => {
   if (user) {
     try {
       const userDoc = await getDoc(doc(db, 'usuarios', user.uid));
-      let role = userDoc.exists() ? userDoc.data().role : 'admin';
-      if (!userDoc.exists()) await setDoc(doc(db, 'usuarios', user.uid), { email: user.email, role: 'admin' });
       
+      // NOVA TRAVA DE SEGURANÇA: Se o usuário foi excluído do banco, não entra.
+      if (!userDoc.exists()) {
+        await signOut(auth);
+        alert("Sua conta foi removida ou não tem permissão de acesso. Contate o administrador.");
+        return;
+      }
+
+      let role = userDoc.data().role;
       state.user = { uid: user.uid, email: user.email, role };
       
       document.getElementById('login-screen').style.display = 'none';
@@ -86,9 +87,13 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 // =========================================================
-// GESTÃO DE USUÁRIOS E GRUPOS
+// GESTÃO DE USUÁRIOS (NOVAS FUNÇÕES)
 // =========================================================
-window.abrirModalUsuario = () => { document.getElementById('modal-usuario').classList.add('show'); }
+window.abrirModalUsuario = () => {
+  document.getElementById('user-email').value = '';
+  document.getElementById('user-senha').value = '';
+  document.getElementById('modal-usuario').classList.add('show');
+}
 
 window.salvarUsuario = async function() {
   const email = document.getElementById('user-email').value;
@@ -103,7 +108,9 @@ window.salvarUsuario = async function() {
     await setDoc(doc(db, 'usuarios', userCredential.user.uid), { email, role });
     await signOut(secondaryAuth);
     await deleteApp(secondaryApp);
-    alert("Usuário criado!"); window.closeModal('modal-usuario'); loadUsuarios();
+    alert("Usuário criado!"); 
+    window.closeModal('modal-usuario'); 
+    loadUsuarios();
   } catch (e) { alert("Erro: " + e.message); }
 }
 
@@ -111,10 +118,47 @@ async function loadUsuarios() {
   const snap = await getDocs(collection(db, 'usuarios'));
   document.getElementById('tbody-usuarios').innerHTML = snap.docs.map(d => {
     const u = d.data();
-    return `<tr><td>${u.email}</td><td>${u.role}</td><td style="text-align:right;">-</td></tr>`;
+    const uid = d.id;
+    return `<tr>
+      <td>${u.email}</td>
+      <td>${u.role}</td>
+      <td style="text-align:right;">
+        <button class="btn btn-outline btn-sm" onclick="window.redefinirSenha('${u.email}')" title="Enviar e-mail de redefinição">Senha</button>
+        <button class="btn btn-danger btn-sm" onclick="window.excluirUsuario('${uid}')" title="Remover acesso">Excluir</button>
+      </td>
+    </tr>`;
   }).join('');
 }
 
+window.redefinirSenha = async function(email) {
+  if (!confirm(`Enviar e-mail de redefinição de senha para ${email}?`)) return;
+  try {
+    await sendPasswordResetEmail(auth, email);
+    alert(`E-mail de redefinição enviado com sucesso para ${email}.\n\nO usuário deve checar a caixa de entrada.`);
+  } catch (e) {
+    alert("Erro ao enviar e-mail: " + e.message);
+  }
+}
+
+window.excluirUsuario = async function(uid) {
+  if (uid === state.user.uid) {
+    alert("Você não pode excluir seu próprio acesso!");
+    return;
+  }
+  if (!confirm("Tem certeza que deseja remover o acesso deste usuário?\n\nEle não conseguirá mais entrar no sistema.")) return;
+  
+  try {
+    await deleteDoc(doc(db, 'usuarios', uid));
+    loadUsuarios();
+    alert("Acesso revogado com sucesso.");
+  } catch (e) {
+    alert("Erro ao excluir: " + e.message);
+  }
+}
+
+// =========================================================
+// GESTÃO DE GRUPOS
+// =========================================================
 window.abrirModalGrupo = () => {
   document.getElementById('grupo-nome').value = '';
   document.getElementById('modal-grupo').classList.add('show');
@@ -144,6 +188,8 @@ async function loadGrupos() {
   document.getElementById('select-grupo').innerHTML = `<option value="todos">Todos os Grupos</option>${optGrupos}`;
   document.getElementById('report-grupo').innerHTML = `<option value="todos">Todos os Grupos</option>${optGrupos}`;
   document.getElementById('pessoa-grupo').innerHTML = optGrupos;
+  
+  renderGruposList();
 }
 
 function renderGruposList() {
@@ -228,7 +274,7 @@ window.salvarPessoa = async function() {
     categoria: document.getElementById('pessoa-categoria').value,
     situacao: document.getElementById('pessoa-situacao').value,
     sexo: document.getElementById('pessoa-sexo').value,
-    dataEntrada: document.getElementById('pessoa-data-entrada').value || '2026-10-25' // Fallback
+    dataEntrada: document.getElementById('pessoa-data-entrada').value || '2026-10-25'
   };
   await setDoc(doc(db, 'pessoas', String(p.id)), p, { merge: true });
   await loadPessoas(); 
@@ -258,7 +304,6 @@ async function carregarFrequenciaMembro() {
   const snap = await getDocs(q);
   let chamadas = snap.docs.map(d => d.data());
   
-  // FILTRO DE DATA DE ENTRADA
   const inicio = person.dataEntrada || '2026-10-25';
   chamadas = chamadas.filter(c => c.data >= inicio);
 
@@ -322,7 +367,6 @@ function renderCalendarioMembro(agrupadas, personId) {
         else if (!presentEBD && presentDom) html += `<div class="calendar-day split-dom">${d}</div>`;
         else html += `<div class="calendar-day absent">${d}</div>`;
       } else {
-        // Dia com apenas um culto
         const wasPresent = dayCalls.some(c => c.presentes.has(personId));
         if (wasPresent) html += `<div class="calendar-day present">${d}</div>`;
         else html += `<div class="calendar-day absent">${d}</div>`;
@@ -570,7 +614,6 @@ async function loadReports() {
   
   const agrupados = agruparChamadas(filtered);
   
-  // 1. Gráfico Média Culto
   const sessoes = {}, presentes = {};
   CULTOS.forEach(c => { sessoes[c] = 0; presentes[c] = 0; });
   agrupados.forEach(ch => { sessoes[ch.culto]++; presentes[ch.culto] += ch.presentes.size; });
@@ -582,7 +625,6 @@ async function loadReports() {
     options: { responsive: true, maintainAspectRatio: false }
   });
 
-  // 2. Relatório EBD vs Domingo
   const domingos = agrupados.filter(c => c.culto === 'Domingo').sort((a,b) => a.data.localeCompare(b.data));
   let totalDomingo = 0, totalFaltaram = 0, rowsHtml = '';
 
@@ -601,7 +643,7 @@ async function loadReports() {
   document.getElementById('relatorio-ebd-domingo').innerHTML = `
     <div style="background:#f9f9f9; padding:12px; border-radius:8px; margin-bottom:12px; text-align:center;">
       <div style="font-size:24px; font-weight:bold; color:var(--red);">${mediaPerc}%</div>
-      <div style="font-size:12px; color:var(--muted);">Média geral de faltantes na EBD (entre os presentes no Domingo)</div>
+      <div style="font-size:12px; color:var(--muted);">Média geral de faltantes na EBD</div>
     </div>
     <div class="table-wrap">
       <table>
@@ -610,27 +652,23 @@ async function loadReports() {
       </table>
     </div>`;
 
-  // 3. Ranking
   const sessoesPorGrupo = {};
   state.grupos.forEach(g => sessoesPorGrupo[g] = 0);
   filtered.forEach(ch => { if(sessoesPorGrupo[ch.grupo] !== undefined) sessoesPorGrupo[ch.grupo]++; });
   
   const stats = {};
   state.pessoas.forEach(p => stats[p.id] = { pessoa: p, attended: 0, total: 0 });
-  
   filtered.forEach(ch => ch.presentes.forEach(id => { if(stats[id]) stats[id].attended++; }));
   
   Object.values(stats).forEach(s => {
     const p = s.pessoa;
     const inicio = p.dataEntrada || '2026-10-25';
-    // Conta quantas sessões o grupo teve DEPOIS que a pessoa entrou
     s.total = filtered.filter(c => c.grupo === p.grupo && c.data >= inicio).length;
   });
   
   state.rankingData = Object.values(stats).map(s => ({ ...s, rate: s.total > 0 ? (s.attended / s.total * 100) : 0 }));
   window.sortRanking(state.sortRankingCol, state.sortRankingDir);
   
-  // 4. Preenche Select Individual
   const sel = document.getElementById('select-pessoa-individual');
   const current = sel.value;
   sel.innerHTML = state.pessoas.map(p => `<option value="${p.id}">${p.nome} (Grupo ${p.grupo})</option>`).join('');
@@ -718,7 +756,7 @@ function formatDate(iso) {
 async function loadDadosIniciais() {
   await loadGrupos(); 
   await loadPessoas(); 
-  renderGruposList(); // <--- CORREÇÃO DA CONTAGEM AQUI
+  renderGruposList(); 
   
   document.getElementById('report-year').innerHTML = [2025, 2026, 2027, 2028].map(y => `<option value="${y}" ${y===new Date().getFullYear()?'selected':''}>${y}</option>`).join('');
   
