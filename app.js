@@ -799,7 +799,10 @@ document.getElementById('btn-toggle-ranking').addEventListener('click', (e) => {
 
 // BOTÃO OCULTAR EBD X DOMINGO
 document.getElementById('btn-toggle-ebd').addEventListener('click', (e) => {
+  e.preventDefault(); // Impede recarregamento acidental
   const c = document.getElementById('ebd-domingo-content');
-  c.hidden = !c.hidden;
-  e.target.textContent = c.hidden ? 'Mostrar' : 'Ocultar';
+  // Usa style.display em vez de hidden
+  const isHidden = c.style.display === 'none';
+  c.style.display = isHidden ? 'block' : 'none';
+  e.target.textContent = isHidden ? 'Ocultar' : 'Mostrar';
 });
