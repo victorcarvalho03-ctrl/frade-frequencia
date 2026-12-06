@@ -56,7 +56,6 @@ onAuthStateChanged(auth, async (user) => {
     try {
       const userDoc = await getDoc(doc(db, 'usuarios', user.uid));
       
-      // NOVA TRAVA DE SEGURANÇA: Se o usuário foi excluído do banco, não entra.
       if (!userDoc.exists()) {
         await signOut(auth);
         alert("Sua conta foi removida ou não tem permissão de acesso. Contate o administrador.");
@@ -87,7 +86,7 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 // =========================================================
-// GESTÃO DE USUÁRIOS (NOVAS FUNÇÕES)
+// GESTÃO DE USUÁRIOS E GRUPOS
 // =========================================================
 window.abrirModalUsuario = () => {
   document.getElementById('user-email').value = '';
@@ -135,30 +134,20 @@ window.redefinirSenha = async function(email) {
   try {
     await sendPasswordResetEmail(auth, email);
     alert(`E-mail de redefinição enviado com sucesso para ${email}.\n\nO usuário deve checar a caixa de entrada.`);
-  } catch (e) {
-    alert("Erro ao enviar e-mail: " + e.message);
-  }
+  } catch (e) { alert("Erro ao enviar e-mail: " + e.message); }
 }
 
 window.excluirUsuario = async function(uid) {
-  if (uid === state.user.uid) {
-    alert("Você não pode excluir seu próprio acesso!");
-    return;
-  }
+  if (uid === state.user.uid) { alert("Você não pode excluir seu próprio acesso!"); return; }
   if (!confirm("Tem certeza que deseja remover o acesso deste usuário?\n\nEle não conseguirá mais entrar no sistema.")) return;
   
   try {
     await deleteDoc(doc(db, 'usuarios', uid));
     loadUsuarios();
     alert("Acesso revogado com sucesso.");
-  } catch (e) {
-    alert("Erro ao excluir: " + e.message);
-  }
+  } catch (e) { alert("Erro ao excluir: " + e.message); }
 }
 
-// =========================================================
-// GESTÃO DE GRUPOS
-// =========================================================
 window.abrirModalGrupo = () => {
   document.getElementById('grupo-nome').value = '';
   document.getElementById('modal-grupo').classList.add('show');
@@ -283,17 +272,17 @@ window.salvarPessoa = async function() {
 }
 
 // =========================================================
-// DETALHES DO MEMBRO
+// DETALHES DO MEMBRO (FREQUÊNCIA TOTAL E MENSAL)
 // =========================================================
 window.abrirModalDetalheMembro = async function(id) {
   state.modalMembroId = id;
   state.modalMembroYear = new Date().getFullYear();
   state.modalMembroMonth = new Date().getMonth();
-  await carregarFrequenciaMembro();
   document.getElementById('modal-detalhe-membro').classList.add('show');
+  await atualizarVisualizacaoMembro();
 }
 
-async function carregarFrequenciaMembro() {
+async function atualizarVisualizacaoMembro() {
   const person = state.pessoas.find(p => p.id === state.modalMembroId);
   if(!person) return;
 
@@ -307,25 +296,39 @@ async function carregarFrequenciaMembro() {
   const inicio = person.dataEntrada || '2026-10-25';
   chamadas = chamadas.filter(c => c.data >= inicio);
 
-  const agrupadas = agruparChamadas(chamadas);
-  const totalSessoes = agrupadas.length;
-  let totalPresente = 0;
+  const agrupadasGlobal = agruparChamadas(chamadas);
   
-  agrupadas.forEach(c => { if(c.presentes.has(person.id)) totalPresente++; });
-  const taxa = totalSessoes === 0 ? 0 : ((totalPresente / totalSessoes) * 100).toFixed(0);
+  const year = state.modalMembroYear;
+  const month = state.modalMembroMonth;
+  const monthStr = String(month + 1).padStart(2, '0');
+  const prefix = `${year}-${monthStr}`;
+  const chamadasMes = chamadas.filter(c => c.data.startsWith(prefix));
+  const agrupadasMes = agruparChamadas(chamadasMes);
 
+  // Cálculo de Stats
+  const totalSessoes = agrupadasGlobal.length;
+  let totalPresente = 0;
+  agrupadasGlobal.forEach(c => { if(c.presentes.has(person.id)) totalPresente++; });
+  const taxaTotal = totalSessoes === 0 ? 0 : ((totalPresente / totalSessoes) * 100).toFixed(0);
+
+  const mesSessoes = agrupadasMes.length;
+  let mesPresente = 0;
+  agrupadasMes.forEach(c => { if(c.presentes.has(person.id)) mesPresente++; });
+  const taxaMes = mesSessoes === 0 ? 0 : ((mesPresente / mesSessoes) * 100).toFixed(0);
+
+  // Atualiza a Grid com 4 colunas (no mobile vira 2x2)
   document.getElementById('detalhe-membro-stats').innerHTML = `
-    <div style="background:#f9f9f9; padding:10px; border-radius:8px; width:45%;">
-      <div style="font-size:11px; color:var(--muted); text-transform:uppercase;">Presenças</div>
-      <div style="font-size:18px; font-weight:bold;">${totalPresente} / ${totalSessoes}</div>
+    <div style="background:#f9f9f9; padding:10px; border-radius:8px;">
+      <div style="font-size:11px; color:var(--muted); text-transform:uppercase;">Total Geral</div>
+      <div style="font-size:16px; font-weight:bold;">${totalPresente} / ${totalSessoes} <span style="font-size:12px; color:${taxaTotal < 50 ? 'var(--red)' : 'var(--present)'}">(${taxaTotal}%)</span></div>
     </div>
-    <div style="background:#f9f9f9; padding:10px; border-radius:8px; width:45%;">
-      <div style="font-size:11px; color:var(--muted); text-transform:uppercase;">Taxa</div>
-      <div style="font-size:18px; font-weight:bold; color:${taxa < 50 ? 'var(--red)' : 'var(--present)'};">${taxa}%</div>
+    <div style="background:#f9f9f9; padding:10px; border-radius:8px;">
+      <div style="font-size:11px; color:var(--muted); text-transform:uppercase;">Mês Atual</div>
+      <div style="font-size:16px; font-weight:bold;">${mesPresente} / ${mesSessoes} <span style="font-size:12px; color:${taxaMes < 50 ? 'var(--red)' : 'var(--present)'}">(${taxaMes}%)</span></div>
     </div>
   `;
 
-  renderCalendarioMembro(agrupadas, person.id);
+  renderCalendarioMembro(agrupadasGlobal, person.id);
 }
 
 function renderCalendarioMembro(agrupadas, personId) {
@@ -381,13 +384,7 @@ window.mudarMesMembro = async (delta) => {
   state.modalMembroMonth += delta;
   if (state.modalMembroMonth > 11) { state.modalMembroMonth = 0; state.modalMembroYear++; }
   if (state.modalMembroMonth < 0) { state.modalMembroMonth = 11; state.modalMembroYear--; }
-  
-  const person = state.pessoas.find(p => p.id === state.modalMembroId);
-  const q = query(collection(db, 'chamadas'), where('grupo', '==', person.grupo));
-  const snap = await getDocs(q);
-  let chamadas = snap.docs.map(d=>d.data());
-  chamadas = chamadas.filter(c => c.data >= (person.dataEntrada || '2026-10-25'));
-  renderCalendarioMembro(agruparChamadas(chamadas), person.id);
+  await atualizarVisualizacaoMembro();
 }
 
 // =========================================================
@@ -793,8 +790,16 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
   if (t.dataset.tab === 'relatorios') loadReports();
 }));
 
+// BOTÃO OCULTAR RANKING
 document.getElementById('btn-toggle-ranking').addEventListener('click', (e) => {
   const c = document.getElementById('ranking-content');
   c.hidden = !c.hidden;
   e.target.textContent = c.hidden ? 'Mostrar Ranking' : 'Ocultar';
+});
+
+// BOTÃO OCULTAR EBD X DOMINGO
+document.getElementById('btn-toggle-ebd').addEventListener('click', (e) => {
+  const c = document.getElementById('ebd-domingo-content');
+  c.hidden = !c.hidden;
+  e.target.textContent = c.hidden ? 'Mostrar' : 'Ocultar';
 });
