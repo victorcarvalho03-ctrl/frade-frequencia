@@ -1,5 +1,12 @@
 // =========================================================
-// CONFIGURAÇÃO DO FIREBASE (SUAS CHAVES AQUI)
+// IMPORTAÇÕES DO FIREBASE (DEVEM FICAR SEMPRE NO TOPO)
+// =========================================================
+import { initializeApp, getApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, createUserWithEmailAndPassword, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+
+// =========================================================
+// CONFIGURAÇÃO DO FIREBASE
 // =========================================================
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyABxiZQIdSIUDMH7kQqHOaAwbTNNcUxTDY",
@@ -9,10 +16,6 @@ const FIREBASE_CONFIG = {
   messagingSenderId: "857636881312",
   appId: "1:857636881312:web:85284c58f79bcae113dac5"
 };
-
-import { initializeApp, getApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, createUserWithEmailAndPassword, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
 const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
@@ -229,8 +232,12 @@ function renderPessoasList() {
   const tbody = document.getElementById('tbody-pessoas');
   if(!tbody) return;
   tbody.innerHTML = state.pessoas.map(p => `
-    <tr><td>${p.nome}</td><td>Grupo ${p.grupo}</td><td>${p.situacao}</td>
-    <td style="text-align:right;"><button class="btn btn-outline btn-sm" onclick="window.abrirModalPessoa(${p.id})">Editar</button></td></tr>
+    <tr>
+      <td>${p.nome}</td>
+      <td>Grupo ${p.grupo}</td>
+      <td>${p.situacao}</td>
+      <td style="text-align:right;"><button class="btn btn-outline btn-sm" onclick="window.abrirModalPessoa(${p.id})">Editar</button></td>
+    </tr>
   `).join('');
 }
 
@@ -272,7 +279,7 @@ window.salvarPessoa = async function() {
 }
 
 // =========================================================
-// DETALHES DO MEMBRO (FREQUÊNCIA TOTAL E MENSAL)
+// DETALHES DO MEMBRO
 // =========================================================
 window.abrirModalDetalheMembro = async function(id) {
   state.modalMembroId = id;
@@ -305,7 +312,6 @@ async function atualizarVisualizacaoMembro() {
   const chamadasMes = chamadas.filter(c => c.data.startsWith(prefix));
   const agrupadasMes = agruparChamadas(chamadasMes);
 
-  // Cálculo de Stats
   const totalSessoes = agrupadasGlobal.length;
   let totalPresente = 0;
   agrupadasGlobal.forEach(c => { if(c.presentes.has(person.id)) totalPresente++; });
@@ -316,7 +322,6 @@ async function atualizarVisualizacaoMembro() {
   agrupadasMes.forEach(c => { if(c.presentes.has(person.id)) mesPresente++; });
   const taxaMes = mesSessoes === 0 ? 0 : ((mesPresente / mesSessoes) * 100).toFixed(0);
 
-  // Atualiza a Grid com 4 colunas (no mobile vira 2x2)
   document.getElementById('detalhe-membro-stats').innerHTML = `
     <div style="background:#f9f9f9; padding:10px; border-radius:8px;">
       <div style="font-size:11px; color:var(--muted); text-transform:uppercase;">Total Geral</div>
@@ -790,18 +795,17 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
   if (t.dataset.tab === 'relatorios') loadReports();
 }));
 
-// BOTÃO OCULTAR RANKING
+// BOTÃO OCULTAR RANKING (Usando style.display para garantir)
 document.getElementById('btn-toggle-ranking').addEventListener('click', (e) => {
   const c = document.getElementById('ranking-content');
-  c.hidden = !c.hidden;
-  e.target.textContent = c.hidden ? 'Mostrar Ranking' : 'Ocultar';
+  const isHidden = c.style.display === 'none';
+  c.style.display = isHidden ? 'block' : 'none';
+  e.target.textContent = isHidden ? 'Ocultar' : 'Mostrar Ranking';
 });
 
-// BOTÃO OCULTAR EBD X DOMINGO
+// BOTÃO OCULTAR EBD X DOMINGO (Usando style.display para garantir)
 document.getElementById('btn-toggle-ebd').addEventListener('click', (e) => {
-  e.preventDefault(); // Impede recarregamento acidental
   const c = document.getElementById('ebd-domingo-content');
-  // Usa style.display em vez de hidden
   const isHidden = c.style.display === 'none';
   c.style.display = isHidden ? 'block' : 'none';
   e.target.textContent = isHidden ? 'Ocultar' : 'Mostrar';
