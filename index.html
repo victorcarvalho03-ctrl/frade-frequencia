@@ -10,7 +10,6 @@
 </head>
 <body>
 
-<!-- TELA DE LOGIN -->
 <div id="login-screen" class="login-container">
   <div class="login-box">
     <h1>Igreja FRADE</h1>
@@ -22,7 +21,6 @@
   </div>
 </div>
 
-<!-- APLICAÇÃO -->
 <div id="app-screen" style="display:none;">
   <header>
     <div>
@@ -47,28 +45,13 @@
   <main>
     <section id="tab-chamada">
       <div class="filters">
-        <div class="filter-item">
-          <label>Data</label>
-          <input type="date" id="input-data">
-        </div>
-        <div class="filter-item">
-          <label>Culto</label>
-          <select id="select-culto"></select>
-        </div>
-        <div class="filter-item">
-          <label>Grupo</label>
-          <select id="select-grupo"></select>
-        </div>
-        <div class="filter-item">
-          <label>Categoria</label>
-          <select id="select-categoria">
-            <option value="todas">Todas</option>
-            <option value="Adulto">Adultos</option>
-            <option value="Jovem">Jovens</option>
-            <option value="Adolescente">Adolescentes</option>
-            <option value="Criança">Crianças (Todas)</option>
-          </select>
-        </div>
+        <div class="filter-item"><label>Data</label><input type="date" id="input-data"></div>
+        <div class="filter-item"><label>Culto</label><select id="select-culto"></select></div>
+        <div class="filter-item"><label>Grupo</label><select id="select-grupo"></select></div>
+        <div class="filter-item"><label>Categoria</label><select id="select-categoria">
+            <option value="todas">Todas</option><option value="Adulto">Adultos</option><option value="Jovem">Jovens</option>
+            <option value="Adolescente">Adolescentes</option><option value="Criança">Crianças (Todas)</option>
+        </select></div>
       </div>
       <input type="search" id="input-search" class="search" placeholder="🔍 Buscar pessoa...">
       <div id="lista-pessoas" class="people"><div class="loading">Carregando pessoas...</div></div>
@@ -83,38 +66,15 @@
       <div class="chart-container">
         <h3>Filtros</h3>
         <div class="filters">
-          <div class="filter-item">
-            <label>Ano</label>
-            <select id="report-year"></select>
-          </div>
-          <div class="filter-item">
-            <label>Grupo</label>
-            <select id="report-grupo">
-              <option value="todos">Todos os Grupos</option>
-            </select>
-          </div>
+          <div class="filter-item"><label>Ano</label><select id="report-year"></select></div>
+          <div class="filter-item"><label>Grupo</label><select id="report-grupo"><option value="todos">Todos os Grupos</option></select></div>
         </div>
         <div class="section-title">Meses (vazio = ano todo)</div>
         <div class="months-grid" id="months-grid"></div>
       </div>
-
-      <div class="chart-container">
-        <h3>Média de Presença por Culto</h3>
-        <canvas id="chart-culto"></canvas>
-      </div>
-
-      <div class="chart-container">
-        <h3>EBD vs Domingo (Noite)</h3>
-        <div class="section-title" style="margin-top:0;">Pessoas que vão ao Domingo, mas faltam na EBD do mesmo dia</div>
-        <div id="relatorio-ebd-domingo"></div>
-      </div>
-
-      <div class="chart-container">
-        <h3>Relatório Individual</h3>
-        <select id="select-pessoa-individual" class="select-inline"></select>
-        <div id="relatorio-individual"></div>
-      </div>
-
+      <div class="chart-container"><h3>Média de Presença por Culto</h3><canvas id="chart-culto"></canvas></div>
+      <div class="chart-container"><h3>EBD vs Domingo (Noite)</h3><div id="relatorio-ebd-domingo"></div></div>
+      <div class="chart-container"><h3>Relatório Individual</h3><select id="select-pessoa-individual" class="select-inline"></select><div id="relatorio-individual"></div></div>
       <div class="chart-container">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
           <h3 style="margin:0;">Ranking de Frequência</h3>
@@ -123,13 +83,11 @@
         <div id="ranking-content">
           <div class="table-wrap">
             <table id="tabela-ranking">
-              <thead>
-                <tr>
+              <thead><tr>
                   <th onclick="window.sortRanking('nome')">Nome <span class="sort-icon" id="sort-nome">▼</span></th>
                   <th onclick="window.sortRanking('grupo')">Grupo</th>
                   <th onclick="window.sortRanking('rate')">Frequência <span class="sort-icon" id="sort-rate">▼</span></th>
-                </tr>
-              </thead>
+              </tr></thead>
               <tbody id="tbody-ranking"></tbody>
             </table>
           </div>
@@ -170,7 +128,7 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>E-mail</th><th>Nível</th><th style="text-align:right;">Ação</th></tr></thead>
+          <thead><tr><th>E-mail</th><th>Nível</th><th style="text-align:right;">Ações</th></tr></thead>
           <tbody id="tbody-usuarios"></tbody>
         </table>
       </div>
@@ -182,6 +140,7 @@
     <div class="stat-status" id="stat-status"></div>
   </div>
 
+  <!-- MODAIS -->
   <div class="modal-overlay" id="modal-pessoa">
     <div class="modal-content">
       <div class="modal-header"><h3 id="modal-pessoa-title">Pessoa</h3><button class="modal-close" onclick="window.closeModal('modal-pessoa')">×</button></div>
@@ -195,8 +154,7 @@
         </select></div>
         <div class="form-group"><label>Situação</label><select id="pessoa-situacao"><option value="Membro">Membro</option><option value="Membro não batizado">Membro não batizado</option><option value="Visitante Frequente">Visitante Frequente</option></select></div>
         <div class="form-group"><label>Sexo</label><select id="pessoa-sexo"><option value="M">Masculino</option><option value="F">Feminino</option></select></div>
-        <!-- NOVO CAMPO AQUI -->
-        <div class="form-group"><label>Data de Entrada (A frequência começa a contar a partir daqui)</label><input type="date" id="pessoa-data-entrada"></div>
+        <div class="form-group"><label>Data de Entrada</label><input type="date" id="pessoa-data-entrada"></div>
         <button class="btn btn-primary" style="width:100%;margin-top:8px;" onclick="window.salvarPessoa()">Salvar</button>
       </div>
     </div>
