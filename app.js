@@ -807,22 +807,30 @@ if (btnRanking) {
   });
 }
 
-// BOTÃO OCULTAR EBD X DOMINGO (Nova Lógica à Prova de Falhas)
+// BOTÃO OCULTAR EBD X DOMINGO (Lógica à Prova de Cache)
 const btnEbd = document.getElementById('btn-toggle-ebd');
 if (btnEbd) {
   btnEbd.addEventListener('click', (e) => {
-    // Pega o container pai do botão (a caixa branca do gráfico)
+    e.preventDefault();
+    // Pega a caixa branca (container) onde o botão está
     const parentContainer = e.target.closest('.chart-container');
     
-    // Procura a div 'ebd-domingo-content' que está dentro DESSE container específico
     if (parentContainer) {
-      const c = parentContainer.querySelector('#ebd-domingo-content');
-      if (c) {
-        const isHidden = c.style.display === 'none';
-        c.style.display = isHidden ? 'block' : 'none';
+      // Procura o elemento que tem o ID (se não achar, pega a segunda div dentro do container)
+      let contentDiv = parentContainer.querySelector('#ebd-domingo-content');
+      
+      // Se o navegador estiver usando um HTML antigo em cache e não achar o ID, 
+      // ele vai pegar a div que contém os dados e esconder de qualquer jeito.
+      if (!contentDiv) {
+          const divs = parentContainer.querySelectorAll('div');
+          // A div de conteúdo é a última div dentro do container
+          contentDiv = divs[divs.length - 1]; 
+      }
+
+      if (contentDiv) {
+        const isHidden = contentDiv.style.display === 'none';
+        contentDiv.style.display = isHidden ? 'block' : 'none';
         e.target.textContent = isHidden ? 'Ocultar' : 'Mostrar';
-      } else {
-        console.error("Erro: A div ebd-domingo-content não foi encontrada dentro do container.");
       }
     }
   });
