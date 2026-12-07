@@ -795,18 +795,35 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
   if (t.dataset.tab === 'relatorios') loadReports();
 }));
 
-// BOTÃO OCULTAR RANKING (Usando style.display para garantir)
-document.getElementById('btn-toggle-ranking').addEventListener('click', (e) => {
-  const c = document.getElementById('ranking-content');
-  const isHidden = c.style.display === 'none';
-  c.style.display = isHidden ? 'block' : 'none';
-  e.target.textContent = isHidden ? 'Ocultar' : 'Mostrar Ranking';
-});
+// BOTÃO OCULTAR RANKING
+const btnRanking = document.getElementById('btn-toggle-ranking');
+if (btnRanking) {
+  btnRanking.addEventListener('click', (e) => {
+    const c = document.getElementById('ranking-content');
+    if (!c) return;
+    const isHidden = c.style.display === 'none';
+    c.style.display = isHidden ? 'block' : 'none';
+    e.target.textContent = isHidden ? 'Ocultar' : 'Mostrar Ranking';
+  });
+}
 
-// BOTÃO OCULTAR EBD X DOMINGO (Usando style.display para garantir)
-document.getElementById('btn-toggle-ebd').addEventListener('click', (e) => {
-  const c = document.getElementById('ebd-domingo-content');
-  const isHidden = c.style.display === 'none';
-  c.style.display = isHidden ? 'block' : 'none';
-  e.target.textContent = isHidden ? 'Ocultar' : 'Mostrar';
-});
+// BOTÃO OCULTAR EBD X DOMINGO (Nova Lógica à Prova de Falhas)
+const btnEbd = document.getElementById('btn-toggle-ebd');
+if (btnEbd) {
+  btnEbd.addEventListener('click', (e) => {
+    // Pega o container pai do botão (a caixa branca do gráfico)
+    const parentContainer = e.target.closest('.chart-container');
+    
+    // Procura a div 'ebd-domingo-content' que está dentro DESSE container específico
+    if (parentContainer) {
+      const c = parentContainer.querySelector('#ebd-domingo-content');
+      if (c) {
+        const isHidden = c.style.display === 'none';
+        c.style.display = isHidden ? 'block' : 'none';
+        e.target.textContent = isHidden ? 'Ocultar' : 'Mostrar';
+      } else {
+        console.error("Erro: A div ebd-domingo-content não foi encontrada dentro do container.");
+      }
+    }
+  });
+}
