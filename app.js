@@ -1,6 +1,3 @@
-// =========================================================
-// CONFIGURAÇÃO DO FIREBASE
-// =========================================================
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyABxiZQIdSIUDMH7kQqHOaAwbTNNcUxTDY",
   authDomain: "frade-frequencia.firebaseapp.com",
@@ -22,9 +19,16 @@ const CULTOS = ["EBD", "Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sáb
 const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 
 const state = {
-  user: null, grupos: [], pessoas: [],
-  data: new Date().toISOString().split('T')[0], culto: CULTOS[0],
-  grupoView: 'todos', catView: 'todas', presentes: new Set(),
+  user: null, 
+  igrejas: [], 
+  igrejaAtiva: null,
+  grupos: [], 
+  pessoas: [],
+  data: new Date().toISOString().split('T')[0], 
+  culto: CULTOS[0],
+  grupoView: 'todos', 
+  catView: 'todas', 
+  presentes: new Set(),
   editHistData: null, editHistCulto: null, editHistPresentes: new Set(),
   rankingData: [], sortRankingCol: 'rate', sortRankingDir: 'desc',
   calYear: new Date().getFullYear(), calMonth: new Date().getMonth(),
@@ -58,24 +62,47 @@ onAuthStateChanged(auth, async (user) => {
       
       if (!userDoc.exists()) {
         await signOut(auth);
-        alert("Sua conta foi removida ou não tem permissão de acesso. Contate o administrador.");
+        alert("Sua conta foi removida ou não tem permissão de acesso.");
         return;
       }
 
-      let role = userDoc.data().role;
-      state.user = { uid: user.uid, email: user.email, role };
+      let userData = userDoc.data();
+      
+      // MIGRAÇÃO: Se o usuário não tem role, vira admin global (para arrumar o sistema)
+      if (!userData.role) {
+        await updateDoc(doc(db, 'usuarios', user.uid), { role: 'super_admin', igrejaId: 'global' });
+        userData = { role: 'super_admin', igrejaId: 'global', email: user.email };
+      }
+
+      state.user = { uid: user.uid, email: user.email, role: userData.role, igrejaId: userData.igrejaId };
       
       document.getElementById('login-screen').style.display = 'none';
       document.getElementById('app-screen').style.display = 'block';
-      document.getElementById('user-info').textContent = `${user.email} (${role === 'admin' ? 'Admin' : 'Capitão'})`;
+      document.getElementById('user-info').textContent = `${user.email} (${state.user.role === 'super_admin' ? 'Super Admin' : state.user.role === 'admin' ? 'Admin' : 'Capitão'})`;
       
+      // Regras de exibição de abas
       document.querySelectorAll('.admin-only').forEach(el => {
-        if (role !== 'admin') el.classList.add('hidden');
+        if (state.user.role === 'capitao') el.classList.add('hidden');
         else el.classList.remove('hidden');
       });
+      document.querySelectorAll('.super-only').forEach(el => {
+        if (state.user.role === 'super_admin') el.style.display = 'block';
+        else el.style.display = 'none';
+      });
+      
+      // Configura UI para Super Admin
+      if (state.user.role === 'super_admin') {
+        document.getElementById('super-admin-bar').style.display = 'block';
+        document.getElementById('opt-super-admin').style.display = 'block'; // Permite criar outro super admin
+        await carregarIgrejas();
+      } else {
+        document.getElementById('super-admin-bar').style.display = 'none';
+        state.igrejaAtiva = state.user.igrejaId;
+      }
 
       await loadDadosIniciais();
     } catch (e) {
+      console.error(e);
       alert("Erro ao carregar dados."); signOut(auth);
     }
   } else {
@@ -86,25 +113,83 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 // =========================================================
-// GESTÃO DE USUÁRIOS E GRUPOS
+// GESTÃO DE IGREJAS (SUPER ADMIN)
+// =========================================================
+async function carregarIgrejas() {
+  let snap = await getDocs(collection(db, 'igrejas'));
+  if (snap.empty) {
+    // Cria a igreja Frade se estiver vazio
+    await setDoc(doc(db, 'igrejas', 'frade'), { nome: 'Frade' });
+    snap = await getDocs(collection(db, 'igrejas'));
+  }
+  
+  state.igrejas = snap.docs.map(d => ({ id: d.id, nome: d.data().nome })).sort((a,b)=>a.nome.localeCompare(b.nome));
+  
+  const sel = document.getElementById('select-igreja-ativa');
+  sel.innerHTML = state.igrejas.map(i => `<option value="${i.id}">${i.nome}</option>`).join('');
+  
+  if (!state.igrejaAtiva) state.igrejaAtiva = state.igrejas[0].id;
+  sel.value = state.igrejaAtiva;
+
+  // Popula tabela de igrejas
+  const tbody = document.getElementById('tbody-igrejas');
+  if (tbody) {
+    tbody.innerHTML = state.igrejas.map(i => `
+      <tr>
+        <td>${i.nome}</td>
+        <td>${i.id}</td>
+        <td style="text-align:right;">-</td>
+      </tr>`).join('');
+  }
+}
+
+window.mudarIgrejaAtiva = async function() {
+  state.igrejaAtiva = document.getElementById('select-igreja-ativa').value;
+  // Recarrega todos os dados filtrados por esta igreja
+  await loadDadosIniciais();
+}
+
+window.abrirModalIgreja = () => {
+  document.getElementById('igreja-nome').value = '';
+  document.getElementById('modal-igreja').classList.add('show');
+}
+
+window.salvarIgreja = async function() {
+  const nome = document.getElementById('igreja-nome').value.trim();
+  if(!nome) return;
+  const id = nome.toLowerCase().replace(/[^a-z0-9]/g, ''); // gera um ID simples
+  await setDoc(doc(db, 'igrejas', id), { nome });
+  window.closeModal('modal-igreja');
+  await carregarIgrejas();
+}
+
+// =========================================================
+// GESTÃO DE USUÁRIOS
 // =========================================================
 window.abrirModalUsuario = () => {
   document.getElementById('user-email').value = '';
   document.getElementById('user-senha').value = '';
   document.getElementById('modal-usuario').classList.add('show');
+  
+  const selIgreja = document.getElementById('user-igreja');
+  selIgreja.innerHTML = state.igrejas.map(i => `<option value="${i.id}">${i.nome}</option>`).join('');
+  if(state.igrejaAtiva && state.igrejaAtiva !== 'global') selIgreja.value = state.igrejaAtiva;
+  
+  document.getElementById('user-role').dispatchEvent(new Event('change'));
 }
 
 window.salvarUsuario = async function() {
   const email = document.getElementById('user-email').value;
   const senha = document.getElementById('user-senha').value;
   const role = document.getElementById('user-role').value;
+  const igrejaId = document.getElementById('user-igreja').value;
   if(!email || senha.length < 6) { alert("Preencha o e-mail e uma senha de no mínimo 6 dígitos."); return; }
   
   try {
     const secondaryApp = initializeApp(FIREBASE_CONFIG, "Secondary");
     const secondaryAuth = getAuth(secondaryApp);
     const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, senha);
-    await setDoc(doc(db, 'usuarios', userCredential.user.uid), { email, role });
+    await setDoc(doc(db, 'usuarios', userCredential.user.uid), { email, role, igrejaId });
     await signOut(secondaryAuth);
     await deleteApp(secondaryApp);
     alert("Usuário criado!"); 
@@ -118,12 +203,14 @@ async function loadUsuarios() {
   document.getElementById('tbody-usuarios').innerHTML = snap.docs.map(d => {
     const u = d.data();
     const uid = d.id;
+    const nomeIgreja = state.igrejas.find(i => i.id === u.igrejaId)?.nome || u.igrejaId || '-';
     return `<tr>
       <td>${u.email}</td>
       <td>${u.role}</td>
+      <td>${nomeIgreja}</td>
       <td style="text-align:right;">
-        <button class="btn btn-outline btn-sm" onclick="window.redefinirSenha('${u.email}')" title="Enviar e-mail de redefinição">Senha</button>
-        <button class="btn btn-danger btn-sm" onclick="window.excluirUsuario('${uid}')" title="Remover acesso">Excluir</button>
+        <button class="btn btn-outline btn-sm" onclick="window.redefinirSenha('${u.email}')">Senha</button>
+        <button class="btn btn-danger btn-sm" onclick="window.excluirUsuario('${uid}')">Excluir</button>
       </td>
     </tr>`;
   }).join('');
@@ -133,21 +220,24 @@ window.redefinirSenha = async function(email) {
   if (!confirm(`Enviar e-mail de redefinição de senha para ${email}?`)) return;
   try {
     await sendPasswordResetEmail(auth, email);
-    alert(`E-mail de redefinição enviado com sucesso para ${email}.\n\nO usuário deve checar a caixa de entrada.`);
-  } catch (e) { alert("Erro ao enviar e-mail: " + e.message); }
+    alert(`E-mail de redefinição enviado.`);
+  } catch (e) { alert("Erro: " + e.message); }
 }
 
 window.excluirUsuario = async function(uid) {
   if (uid === state.user.uid) { alert("Você não pode excluir seu próprio acesso!"); return; }
-  if (!confirm("Tem certeza que deseja remover o acesso deste usuário?\n\nEle não conseguirá mais entrar no sistema.")) return;
+  if (!confirm("Tem certeza que deseja remover o acesso deste usuário?")) return;
   
   try {
     await deleteDoc(doc(db, 'usuarios', uid));
     loadUsuarios();
-    alert("Acesso revogado com sucesso.");
-  } catch (e) { alert("Erro ao excluir: " + e.message); }
+    alert("Acesso revogado.");
+  } catch (e) { alert("Erro: " + e.message); }
 }
 
+// =========================================================
+// GRUPOS E PESSOAS
+// =========================================================
 window.abrirModalGrupo = () => {
   document.getElementById('grupo-nome').value = '';
   document.getElementById('modal-grupo').classList.add('show');
@@ -157,17 +247,33 @@ window.salvarGrupo = async function() {
   let nome = document.getElementById('grupo-nome').value.trim();
   if(!nome) return;
   if(nome.startsWith('Grupo ')) nome = nome.replace('Grupo ', '');
-  await setDoc(doc(db, 'grupos', nome), { nome });
+  
+  // Agora o ID do documento é a combinação para evitar conflito entre igrejas
+  const docId = `${state.igrejaAtiva}_${nome}`;
+  await setDoc(doc(db, 'grupos', docId), { nome, igrejaId: state.igrejaAtiva });
   window.closeModal('modal-grupo');
   await loadGrupos();
 }
 
 async function loadGrupos() {
-  let snap = await getDocs(collection(db, 'grupos'));
-  if (snap.empty) {
-    await setDoc(doc(db, 'grupos', '01'), { nome: '01' });
-    await setDoc(doc(db, 'grupos', '02'), { nome: '02' });
-    snap = await getDocs(collection(db, 'grupos'));
+  if(!state.igrejaAtiva) return;
+  
+  const q = query(collection(db, 'grupos'), where('igrejaId', '==', state.igrejaAtiva));
+  let snap = await getDocs(q);
+  
+  // MIGRAÇÃO: Se não achou nada na igreja atual, busca os antigos (sem igrejaId) e migra
+  if (snap.empty && state.igrejaAtiva === 'frade') {
+    const snapAll = await getDocs(collection(db, 'grupos'));
+    for (const d of snapAll.docs) {
+       if (!d.data().igrejaId) await updateDoc(doc(db, 'grupos', d.id), { igrejaId: 'frade' });
+    }
+    snap = await getDocs(q);
+  }
+
+  if (snap.empty && state.igrejaAtiva === 'frade') {
+    await setDoc(doc(db, 'grupos', 'frade_01'), { nome: '01', igrejaId: 'frade' });
+    await setDoc(doc(db, 'grupos', 'frade_02'), { nome: '02', igrejaId: 'frade' });
+    snap = await getDocs(q);
   }
 
   let list = snap.docs.map(d => d.data().nome).sort();
@@ -216,11 +322,25 @@ window.abrirModalListaGrupo = function(grupo) {
   document.getElementById('modal-lista-grupo').classList.add('show');
 }
 
-// =========================================================
-// PESSOAS
-// =========================================================
 async function loadPessoas() {
-  const snap = await getDocs(collection(db, 'pessoas'));
+  if(!state.igrejaAtiva) return;
+
+  const q = query(collection(db, 'pessoas'), where('igrejaId', '==', state.igrejaAtiva));
+  let snap = await getDocs(q);
+  
+  // MIGRAÇÃO: Migra os dados antigos
+  if (snap.empty && state.igrejaAtiva === 'frade') {
+    const snapAll = await getDocs(collection(db, 'pessoas'));
+    let hasMigrated = false;
+    for (const d of snapAll.docs) {
+       if (!d.data().igrejaId) {
+         await updateDoc(doc(db, 'pessoas', d.id), { igrejaId: 'frade' });
+         hasMigrated = true;
+       }
+    }
+    if(hasMigrated) snap = await getDocs(q);
+  }
+
   state.pessoas = snap.empty ? [] : snap.docs.map(d => ({...d.data(), id: parseInt(d.id)})).sort((a,b)=>a.nome.localeCompare(b.nome));
   renderPessoasList();
 }
@@ -233,9 +353,25 @@ function renderPessoasList() {
       <td>${p.nome}</td>
       <td>Grupo ${p.grupo}</td>
       <td>${p.situacao}</td>
-      <td style="text-align:right;"><button class="btn btn-outline btn-sm" onclick="window.abrirModalPessoa(${p.id})">Editar</button></td>
+      <td style="text-align:right;">
+        <button class="btn btn-outline btn-sm" onclick="window.abrirModalPessoa(${p.id})">Editar</button>
+        <button class="btn btn-danger btn-sm" onclick="window.excluirPessoa(${p.id})">Excluir</button>
+      </td>
     </tr>
   `).join('');
+}
+
+window.excluirPessoa = async function(id) {
+  const p = state.pessoas.find(x => x.id === id);
+  if(!p) return;
+  if(!confirm(`Tem certeza que deseja excluir "${p.nome}"?\n\nATENÇÃO: O histórico de chamadas dele continuará salvo, mas ele não aparecerá mais na lista.`)) return;
+  
+  try {
+    await deleteDoc(doc(db, 'pessoas', String(id)));
+    await loadPessoas();
+    renderGruposList();
+    alert("Pessoa excluída com sucesso.");
+  } catch (e) { alert("Erro ao excluir: " + e.message); }
 }
 
 window.abrirModalPessoa = function(id = null) {
@@ -263,11 +399,13 @@ window.salvarPessoa = async function() {
   if (!nome) { alert('Digite o nome.'); return; }
   const p = {
     id: idStr ? parseInt(idStr) : Date.now(),
-    nome: nome, grupo: document.getElementById('pessoa-grupo').value,
+    nome: nome, 
+    grupo: document.getElementById('pessoa-grupo').value,
     categoria: document.getElementById('pessoa-categoria').value,
     situacao: document.getElementById('pessoa-situacao').value,
     sexo: document.getElementById('pessoa-sexo').value,
-    dataEntrada: document.getElementById('pessoa-data-entrada').value || '2026-10-25'
+    dataEntrada: document.getElementById('pessoa-data-entrada').value || '2026-10-25',
+    igrejaId: state.igrejaAtiva // Salva a igreja atual
   };
   await setDoc(doc(db, 'pessoas', String(p.id)), p, { merge: true });
   await loadPessoas(); 
@@ -276,7 +414,7 @@ window.salvarPessoa = async function() {
 }
 
 // =========================================================
-// IMPORTAÇÃO E MODELO EXCEL (NOVAS FUNÇÕES)
+// IMPORTAR EXCEL E MODELO
 // =========================================================
 window.baixarModeloExcel = function() {
   const ws_data = [
@@ -288,7 +426,7 @@ window.baixarModeloExcel = function() {
   const ws = XLSX.utils.aoa_to_sheet(ws_data);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Modelo");
-  XLSX.writeFile(wb, "modelo_membros_frade.xlsx");
+  XLSX.writeFile(wb, "modelo_membros.xlsx");
 }
 
 window.importarExcel = function(event) {
@@ -300,27 +438,17 @@ window.importarExcel = function(event) {
     try {
       const data = new Uint8Array(e.target.result);
       const workbook = XLSX.read(data, { type: 'array' });
-      
-      // Pega a primeira aba da planilha
       const firstSheetName = workbook.SheetNames[0];
       const worksheet = workbook.Sheets[firstSheetName];
-      
-      // Converte para JSON
       const json = XLSX.utils.sheet_to_json(worksheet);
       
-      if (json.length === 0) {
-        alert("A planilha está vazia ou o formato está incorreto.");
-        return;
-      }
+      if (json.length === 0) { alert("A planilha está vazia."); return; }
+      if (!confirm(`Deseja importar ${json.length} membros para a igreja ativa?`)) return;
 
-      if (!confirm(`Deseja importar ${json.length} membros? Certifique-se de que o modelo foi seguido.`)) return;
-
-      // Usa batch para enviar tudo de uma vez (mais rápido e seguro)
       const batch = writeBatch(db);
       let baseId = Date.now();
 
       json.forEach((row, index) => {
-        // Trata os nomes das colunas para evitar problemas com acentos
         const nome = (row['Nome'] || row['nome'] || '').toString().trim().toUpperCase();
         if (!nome) return;
 
@@ -330,11 +458,12 @@ window.importarExcel = function(event) {
         const p = {
           id: baseId + index,
           nome: nome,
-          grupo: grupo.padStart(2, '0'), // Garante "01" em vez de "1"
+          grupo: grupo.padStart(2, '0'),
           categoria: (row['Categoria'] || row['categoria'] || 'Adulto').toString().trim(),
           situacao: (row['Situacao'] || row['situacao'] || 'Membro').toString().trim(),
           sexo: (row['Sexo'] || row['sexo'] || 'M').toString().trim().toUpperCase(),
-          dataEntrada: new Date().toISOString().split('T')[0] // Assume hoje como data de entrada
+          dataEntrada: new Date().toISOString().split('T')[0],
+          igrejaId: state.igrejaAtiva
         };
 
         const docRef = doc(db, 'pessoas', String(p.id));
@@ -342,14 +471,14 @@ window.importarExcel = function(event) {
       });
 
       await batch.commit();
-      alert("Importação concluída com sucesso!");
-      document.getElementById('input-excel').value = ''; // Limpa o campo
+      alert("Importação concluída!");
+      document.getElementById('input-excel').value = '';
       await loadPessoas();
       renderGruposList();
 
     } catch (error) {
       console.error(error);
-      alert("Erro ao ler o arquivo. Verifique se é uma planilha Excel válida.");
+      alert("Erro ao ler o arquivo.");
     }
   };
   reader.readAsArrayBuffer(file);
@@ -373,7 +502,7 @@ async function atualizarVisualizacaoMembro() {
   document.getElementById('modal-detalhe-membro-title').textContent = person.nome;
   document.getElementById('detalhe-membro-info').innerHTML = `Grupo ${person.grupo} | ${person.categoria}`;
 
-  const q = query(collection(db, 'chamadas'), where('grupo', '==', person.grupo));
+  const q = query(collection(db, 'chamadas'), where('grupo', '==', person.grupo), where('igrejaId', '==', state.igrejaAtiva));
   const snap = await getDocs(q);
   let chamadas = snap.docs.map(d => d.data());
   
@@ -496,10 +625,13 @@ function agruparChamadas(chamadasRaw) {
 }
 
 async function loadChamada() {
+  if(!state.igrejaAtiva) return;
+
   const groups = state.grupoView === 'todos' ? state.grupos : [state.grupoView];
   const all = new Set();
   for (const g of groups) {
-    const ref = doc(db, 'chamadas', `${state.data}_${state.culto}_${g}`);
+    const docId = `${state.igrejaAtiva}_${state.data}_${state.culto}_${g}`;
+    const ref = doc(db, 'chamadas', docId);
     const snap = await getDoc(ref);
     if (snap.exists()) snap.data().presentes.forEach(id => all.add(id));
   }
@@ -534,7 +666,7 @@ function renderPeople() {
 }
 
 window.togglePerson = async function(id) {
-  if (state.user.role !== 'admin') { showToast("Apenas admin pode alterar."); return; }
+  if (state.user.role === 'capitao') { showToast("Apenas admin pode alterar."); return; }
   const person = state.pessoas.find(p => p.id === id);
   if(!person) return;
   const wasPresent = state.presentes.has(id);
@@ -543,8 +675,9 @@ window.togglePerson = async function(id) {
   const card = document.querySelector(`.person[data-id="${id}"]`);
   if (card) { card.classList.toggle('present', !wasPresent); card.querySelector('.check').textContent = !wasPresent ? '✓' : ''; }
   
-  const ref = doc(db, 'chamadas', `${state.data}_${state.culto}_${person.grupo}`);
-  const meta = { data: state.data, culto: state.culto, grupo: person.grupo, updatedAt: serverTimestamp() };
+  const docId = `${state.igrejaAtiva}_${state.data}_${state.culto}_${person.grupo}`;
+  const ref = doc(db, 'chamadas', docId);
+  const meta = { data: state.data, culto: state.culto, grupo: person.grupo, igrejaId: state.igrejaAtiva, updatedAt: serverTimestamp() };
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) await setDoc(ref, { ...meta, presentes: wasPresent ? [] : [id] });
@@ -554,8 +687,21 @@ window.togglePerson = async function(id) {
 }
 
 async function loadHistorico() {
-  const q = query(collection(db, 'chamadas'), where('data', '>=', '2000-01-01'), where('data', '<=', '2100-12-31'));
-  const snap = await getDocs(q);
+  if(!state.igrejaAtiva) return;
+
+  const q = query(collection(db, 'chamadas'), where('igrejaId', '==', state.igrejaAtiva), where('data', '>=', '2000-01-01'), where('data', '<=', '2100-12-31'));
+  let snap = await getDocs(q);
+
+  // MIGRAÇÃO
+  if (snap.empty && state.igrejaAtiva === 'frade') {
+    const qAll = query(collection(db, 'chamadas'), where('data', '>=', '2000-01-01'), where('data', '<=', '2100-12-31'));
+    const snapAll = await getDocs(qAll);
+    for (const d of snapAll.docs) {
+       if (!d.data().igrejaId) await updateDoc(doc(db, 'chamadas', d.id), { igrejaId: 'frade' });
+    }
+    snap = await getDocs(q);
+  }
+
   const raw = snap.docs.map(d => d.data());
   const agrupado = agruparChamadas(raw);
   
@@ -582,14 +728,15 @@ window.abrirModalHistorico = async (data, culto) => {
 
   const all = new Set();
   for (const g of state.grupos) {
-    const snap = await getDoc(doc(db, 'chamadas', `${data}_${culto}_${g}`));
+    const docId = `${state.igrejaAtiva}_${data}_${culto}_${g}`;
+    const snap = await getDoc(doc(db, 'chamadas', docId));
     if (snap.exists()) snap.data().presentes.forEach(id => all.add(id));
   }
   state.editHistPresentes = all;
   window.renderHistModalPeople();
   document.getElementById('hist-view').hidden = false; document.getElementById('hist-edit').hidden = true;
-  document.getElementById('btn-editar-hist').style.display = 'block';
-  document.getElementById('btn-excluir-hist').style.display = 'block';
+  document.getElementById('btn-editar-hist').style.display = state.user.role === 'capitao' ? 'none' : 'block';
+  document.getElementById('btn-excluir-hist').style.display = state.user.role === 'capitao' ? 'none' : 'block';
   document.getElementById('btn-salvar-hist').style.display = 'none';
   document.getElementById('modal-historico').classList.add('show');
 }
@@ -634,9 +781,13 @@ window.salvarEdicaoHist = async () => {
   const novoCulto = document.getElementById('edit-hist-culto').value;
   for (const g of state.grupos) {
     const presentesG = Array.from(state.editHistPresentes).filter(id => state.pessoas.find(x=>x.id===id)?.grupo === g);
-    await setDoc(doc(db, 'chamadas', `${novaData}_${novoCulto}_${g}`), { data: novaData, culto: novoCulto, grupo: g, presentes: presentesG, updatedAt: serverTimestamp() });
+    const novoDocId = `${state.igrejaAtiva}_${novaData}_${novoCulto}_${g}`;
+    const antigoDocId = `${state.igrejaAtiva}_${state.editHistData}_${state.editHistCulto}_${g}`;
+    
+    await setDoc(doc(db, 'chamadas', novoDocId), { data: novaData, culto: novoCulto, grupo: g, igrejaId: state.igrejaAtiva, presentes: presentesG, updatedAt: serverTimestamp() });
+    
     if (novaData !== state.editHistData || novoCulto !== state.editHistCulto) {
-      await deleteDoc(doc(db, 'chamadas', `${state.editHistData}_${state.editHistCulto}_${g}`));
+      await deleteDoc(doc(db, 'chamadas', antigoDocId));
     }
   }
   window.closeModal('modal-historico'); showToast("Salvo!"); loadHistorico();
@@ -644,7 +795,10 @@ window.salvarEdicaoHist = async () => {
 
 window.excluirChamadaHist = async () => {
   if(!confirm("Excluir esta chamada?")) return;
-  for (const g of state.grupos) await deleteDoc(doc(db, 'chamadas', `${state.editHistData}_${state.editHistCulto}_${g}`));
+  for (const g of state.grupos) {
+    const docId = `${state.igrejaAtiva}_${state.editHistData}_${state.editHistCulto}_${g}`;
+    await deleteDoc(doc(db, 'chamadas', docId));
+  }
   window.closeModal('modal-historico'); loadHistorico();
 }
 
@@ -676,8 +830,10 @@ function renderRankingTable() {
 }
 
 async function loadReports() {
+  if(!state.igrejaAtiva) return;
+
   const year = document.getElementById('report-year').value;
-  const q = query(collection(db, 'chamadas'), where('data', '>=', `${year}-01-01`), where('data', '<=', `${year}-12-31`));
+  const q = query(collection(db, 'chamadas'), where('igrejaId', '==', state.igrejaAtiva), where('data', '>=', `${year}-01-01`), where('data', '<=', `${year}-12-31`));
   const snap = await getDocs(q);
   const raw = snap.docs.map(d => d.data());
   reportCacheRaw = raw;
@@ -837,19 +993,19 @@ async function loadDadosIniciais() {
   await loadPessoas(); 
   renderGruposList(); 
   
-  document.getElementById('report-year').innerHTML = [2025, 2026, 2027, 2028].map(y => `<option value="${y}" ${y===new Date().getFullYear()?'selected':''}>${y}</option>`).join('');
-  
-  const monthsGrid = document.getElementById('months-grid');
-  monthsGrid.innerHTML = MESES.map((m, i) => `<button class="month-chip" data-month="${i+1}">${m}</button>`).join('');
-  monthsGrid.querySelectorAll('.month-chip').forEach(chip => {
-    chip.addEventListener('click', () => { chip.classList.toggle('selected'); loadReports(); });
-  });
-  
-  document.getElementById('input-data').value = state.data;
-  document.getElementById('select-culto').innerHTML = CULTOS.map(c => `<option value="${c}">${c}</option>`).join('');
+  if (!document.getElementById('report-year').innerHTML) {
+    document.getElementById('report-year').innerHTML = [2025, 2026, 2027, 2028].map(y => `<option value="${y}" ${y===new Date().getFullYear()?'selected':''}>${y}</option>`).join('');
+    const monthsGrid = document.getElementById('months-grid');
+    monthsGrid.innerHTML = MESES.map((m, i) => `<button class="month-chip" data-month="${i+1}">${m}</button>`).join('');
+    monthsGrid.querySelectorAll('.month-chip').forEach(chip => {
+      chip.addEventListener('click', () => { chip.classList.toggle('selected'); loadReports(); });
+    });
+    document.getElementById('input-data').value = state.data;
+    document.getElementById('select-culto').innerHTML = CULTOS.map(c => `<option value="${c}">${c}</option>`).join('');
+  }
   
   loadChamada();
-  if(state.user.role === 'admin') loadUsuarios();
+  if(state.user.role !== 'capitao') loadUsuarios();
 }
 
 document.getElementById('input-data').addEventListener('change', (e) => { state.data = e.target.value; loadChamada(); });
@@ -872,7 +1028,6 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
   if (t.dataset.tab === 'relatorios') loadReports();
 }));
 
-// BOTÃO OCULTAR RANKING
 const btnRanking = document.getElementById('btn-toggle-ranking');
 if (btnRanking) {
   btnRanking.addEventListener('click', (e) => {
@@ -884,7 +1039,6 @@ if (btnRanking) {
   });
 }
 
-// BOTÃO OCULTAR EBD X DOMINGO
 const btnEbd = document.getElementById('btn-toggle-ebd');
 if (btnEbd) {
   btnEbd.addEventListener('click', (e) => {
