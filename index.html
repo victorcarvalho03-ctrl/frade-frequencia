@@ -6,6 +6,8 @@
 <meta name="theme-color" content="#c8102e">
 <title>Chamada - Igreja FRADE</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<!-- BIBLIOTECA PARA LER EXCEL -->
+<script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -83,7 +85,7 @@
           <h3 style="margin:0;">EBD vs Domingo (Noite)</h3>
           <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-ebd">Ocultar</button>
         </div>
-        <div id="ebd-content">
+        <div id="ebd-domingo-content">
           <div class="section-title" style="margin-top:0;">Pessoas que vão ao Domingo, mas faltam na EBD do mesmo dia</div>
           <div id="relatorio-ebd-domingo"></div>
         </div>
@@ -98,7 +100,7 @@
       <div class="chart-container">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
           <h3 style="margin:0;">Ranking de Frequência</h3>
-          <button class="btn btn-outline btn-sm" id="btn-toggle-ranking">Ocultar</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-ranking">Ocultar</button>
         </div>
         <div id="ranking-content">
           <div class="table-wrap">
@@ -129,9 +131,16 @@
     </section>
 
     <section id="tab-pessoas" class="admin-only" hidden>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px; flex-wrap:wrap; gap:8px;">
         <h2 style="font-size:16px;margin:0;">Gerenciar Pessoas</h2>
-        <button class="btn btn-primary btn-sm" onclick="window.abrirModalPessoa()">+ Nova Pessoa</button>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-outline btn-sm" onclick="window.baixarModeloExcel()">Baixar Modelo</button>
+          <label class="btn btn-outline btn-sm" style="cursor:pointer;">
+            Importar Excel
+            <input type="file" id="input-excel" accept=".xlsx, .xls, .csv" style="display:none;" onchange="window.importarExcel(event)">
+          </label>
+          <button class="btn btn-primary btn-sm" onclick="window.abrirModalPessoa()">+ Novo</button>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -239,13 +248,7 @@
       <div class="modal-header"><h3 id="modal-detalhe-membro-title">Frequência</h3><button class="modal-close" onclick="window.closeModal('modal-detalhe-membro')">×</button></div>
       <div class="modal-body">
         <div id="detalhe-membro-info" style="margin-bottom:12px;font-size:14px;font-weight:bold;text-align:center;"></div>
-        
-        <!-- NOVO: Frequência Total -->
-        <div id="detalhe-membro-stats" style="display:flex; justify-content:space-around; margin-bottom:12px; text-align:center;"></div>
-        
-        <!-- NOVO: Frequência do Mês -->
-        <div id="detalhe-membro-stats-mes" style="display:flex; justify-content:space-around; margin-bottom:20px; text-align:center;"></div>
-        
+        <div id="detalhe-membro-stats" style="display:grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom:20px; text-align:center;"></div>
         <div id="detalhe-membro-calendario"></div>
       </div>
     </div>
