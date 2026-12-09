@@ -34,7 +34,6 @@
     </div>
   </header>
 
-  <!-- BARRA DE SELEÇÃO DE IGREJA (SÓ PARA SUPER ADMIN) -->
   <div id="super-admin-bar" style="display:none; background:#1f2937; color:#fff; padding:10px; text-align:center;">
     <label style="font-size:12px; margin-right:10px;">Visualizando:</label>
     <select id="select-igreja-ativa" onchange="window.mudarIgrejaAtiva()" style="padding:6px; border-radius:4px; border:none; font-weight:bold;"></select>
@@ -188,7 +187,7 @@
     <div class="stat-status" id="stat-status"></div>
   </div>
 
-  <!-- MODAIS -->
+  <!-- MODAL PESSOA -->
   <div class="modal-overlay" id="modal-pessoa">
     <div class="modal-content">
       <div class="modal-header"><h3 id="modal-pessoa-title">Pessoa</h3><button class="modal-close" onclick="window.closeModal('modal-pessoa')">×</button></div>
@@ -208,6 +207,7 @@
     </div>
   </div>
 
+  <!-- MODAL HISTÓRICO -->
   <div class="modal-overlay" id="modal-historico">
     <div class="modal-content">
       <div class="modal-header"><h3 id="modal-hist-title">Chamada</h3><button class="modal-close" onclick="window.closeModal('modal-historico')">×</button></div>
@@ -229,6 +229,7 @@
     </div>
   </div>
 
+  <!-- MODAL GRUPO -->
   <div class="modal-overlay" id="modal-grupo">
     <div class="modal-content">
       <div class="modal-header"><h3>Grupo</h3><button class="modal-close" onclick="window.closeModal('modal-grupo')">×</button></div>
@@ -240,23 +241,26 @@
     </div>
   </div>
 
+  <!-- MODAL USUÁRIO -->
   <div class="modal-overlay" id="modal-usuario">
     <div class="modal-content">
-      <div class="modal-header"><h3>Novo Usuário</h3><button class="modal-close" onclick="window.closeModal('modal-usuario')">×</button></div>
+      <div class="modal-header"><h3 id="modal-user-title">Novo Usuário</h3><button class="modal-close" onclick="window.closeModal('modal-usuario')">×</button></div>
       <div class="modal-body">
-        <div class="form-group"><label>E-mail</label><input type="email" id="user-email"></div>
-        <div class="form-group"><label>Senha (mínimo 6 dígitos)</label><input type="password" id="user-senha"></div>
+        <input type="hidden" id="user-id">
+        <div class="form-group" id="div-user-email"><label>E-mail</label><input type="email" id="user-email"></div>
+        <div class="form-group" id="div-user-senha"><label>Senha (mínimo 6 dígitos)</label><input type="password" id="user-senha"></div>
         <div class="form-group"><label>Nível de Acesso</label><select id="user-role" onchange="document.getElementById('div-user-igreja').style.display = this.value === 'super_admin' ? 'none' : 'block';">
           <option value="admin">Admin da Igreja</option>
           <option value="capitao">Capitão (Leitura)</option>
           <option value="super_admin" id="opt-super-admin" style="display:none;">Super Admin (Global)</option>
         </select></div>
         <div class="form-group" id="div-user-igreja"><label>Igreja</label><select id="user-igreja"></select></div>
-        <button class="btn btn-primary" style="width:100%;" onclick="window.salvarUsuario()">Criar Usuário</button>
+        <button class="btn btn-primary" style="width:100%;" onclick="window.salvarUsuario()">Salvar</button>
       </div>
     </div>
   </div>
 
+  <!-- MODAL IGREJA -->
   <div class="modal-overlay" id="modal-igreja">
     <div class="modal-content">
       <div class="modal-header"><h3>Nova Igreja</h3><button class="modal-close" onclick="window.closeModal('modal-igreja')">×</button></div>
