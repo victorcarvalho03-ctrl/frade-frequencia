@@ -1,11 +1,4 @@
 // =========================================================
-// IMPORTAÇÕES DO FIREBASE (DEVEM FICAR SEMPRE NO TOPO)
-// =========================================================
-import { initializeApp, getApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, createUserWithEmailAndPassword, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-
-// =========================================================
 // CONFIGURAÇÃO DO FIREBASE
 // =========================================================
 const FIREBASE_CONFIG = {
@@ -16,6 +9,10 @@ const FIREBASE_CONFIG = {
   messagingSenderId: "857636881312",
   appId: "1:857636881312:web:85284c58f79bcae113dac5"
 };
+
+import { initializeApp, getApp, deleteApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, createUserWithEmailAndPassword, sendPasswordResetEmail } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, collection, query, where, serverTimestamp, arrayUnion, arrayRemove, writeBatch } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
 const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
@@ -276,6 +273,86 @@ window.salvarPessoa = async function() {
   await loadPessoas(); 
   renderGruposList(); 
   window.closeModal('modal-pessoa');
+}
+
+// =========================================================
+// IMPORTAÇÃO E MODELO EXCEL (NOVAS FUNÇÕES)
+// =========================================================
+window.baixarModeloExcel = function() {
+  const ws_data = [
+    ["Nome", "Grupo", "Categoria", "Situacao", "Sexo"],
+    ["JOÃO DA SILVA", "01", "Adulto", "Membro", "M"],
+    ["MARIA SOUZA", "01", "Jovem", "Visitante Frequente", "F"],
+    ["PEDRO SANTOS", "02", "Criança (Pequeno) 3-7", "Membro não batizado", "M"]
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(ws_data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Modelo");
+  XLSX.writeFile(wb, "modelo_membros_frade.xlsx");
+}
+
+window.importarExcel = function(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = async function(e) {
+    try {
+      const data = new Uint8Array(e.target.result);
+      const workbook = XLSX.read(data, { type: 'array' });
+      
+      // Pega a primeira aba da planilha
+      const firstSheetName = workbook.SheetNames[0];
+      const worksheet = workbook.Sheets[firstSheetName];
+      
+      // Converte para JSON
+      const json = XLSX.utils.sheet_to_json(worksheet);
+      
+      if (json.length === 0) {
+        alert("A planilha está vazia ou o formato está incorreto.");
+        return;
+      }
+
+      if (!confirm(`Deseja importar ${json.length} membros? Certifique-se de que o modelo foi seguido.`)) return;
+
+      // Usa batch para enviar tudo de uma vez (mais rápido e seguro)
+      const batch = writeBatch(db);
+      let baseId = Date.now();
+
+      json.forEach((row, index) => {
+        // Trata os nomes das colunas para evitar problemas com acentos
+        const nome = (row['Nome'] || row['nome'] || '').toString().trim().toUpperCase();
+        if (!nome) return;
+
+        let grupo = (row['Grupo'] || row['grupo'] || '01').toString().trim();
+        if(grupo.includes("Grupo ")) grupo = grupo.replace("Grupo ", "");
+        
+        const p = {
+          id: baseId + index,
+          nome: nome,
+          grupo: grupo.padStart(2, '0'), // Garante "01" em vez de "1"
+          categoria: (row['Categoria'] || row['categoria'] || 'Adulto').toString().trim(),
+          situacao: (row['Situacao'] || row['situacao'] || 'Membro').toString().trim(),
+          sexo: (row['Sexo'] || row['sexo'] || 'M').toString().trim().toUpperCase(),
+          dataEntrada: new Date().toISOString().split('T')[0] // Assume hoje como data de entrada
+        };
+
+        const docRef = doc(db, 'pessoas', String(p.id));
+        batch.set(docRef, p, { merge: true });
+      });
+
+      await batch.commit();
+      alert("Importação concluída com sucesso!");
+      document.getElementById('input-excel').value = ''; // Limpa o campo
+      await loadPessoas();
+      renderGruposList();
+
+    } catch (error) {
+      console.error(error);
+      alert("Erro ao ler o arquivo. Verifique se é uma planilha Excel válida.");
+    }
+  };
+  reader.readAsArrayBuffer(file);
 }
 
 // =========================================================
@@ -807,26 +884,17 @@ if (btnRanking) {
   });
 }
 
-// BOTÃO OCULTAR EBD X DOMINGO (Lógica à Prova de Cache)
+// BOTÃO OCULTAR EBD X DOMINGO
 const btnEbd = document.getElementById('btn-toggle-ebd');
 if (btnEbd) {
   btnEbd.addEventListener('click', (e) => {
-    e.preventDefault();
-    // Pega a caixa branca (container) onde o botão está
     const parentContainer = e.target.closest('.chart-container');
-    
     if (parentContainer) {
-      // Procura o elemento que tem o ID (se não achar, pega a segunda div dentro do container)
       let contentDiv = parentContainer.querySelector('#ebd-domingo-content');
-      
-      // Se o navegador estiver usando um HTML antigo em cache e não achar o ID, 
-      // ele vai pegar a div que contém os dados e esconder de qualquer jeito.
       if (!contentDiv) {
           const divs = parentContainer.querySelectorAll('div');
-          // A div de conteúdo é a última div dentro do container
           contentDiv = divs[divs.length - 1]; 
       }
-
       if (contentDiv) {
         const isHidden = contentDiv.style.display === 'none';
         contentDiv.style.display = isHidden ? 'block' : 'none';
