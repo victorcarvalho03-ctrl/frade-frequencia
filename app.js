@@ -19,16 +19,10 @@ const CULTOS = ["EBD", "Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sáb
 const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 
 const state = {
-  user: null, 
-  igrejas: [], 
-  igrejaAtiva: null,
-  grupos: [], 
-  pessoas: [],
-  data: new Date().toISOString().split('T')[0], 
-  culto: CULTOS[0],
-  grupoView: 'todos', 
-  catView: 'todas', 
-  presentes: new Set(),
+  user: null, igrejas: [], igrejaAtiva: null,
+  grupos: [], pessoas: [],
+  data: new Date().toISOString().split('T')[0], culto: CULTOS[0],
+  grupoView: 'todos', catView: 'todas', presentes: new Set(),
   editHistData: null, editHistCulto: null, editHistPresentes: new Set(),
   rankingData: [], sortRankingCol: 'rate', sortRankingDir: 'desc',
   calYear: new Date().getFullYear(), calMonth: new Date().getMonth(),
@@ -68,13 +62,13 @@ onAuthStateChanged(auth, async (user) => {
 
       let userData = userDoc.data();
       
-      // MIGRAÇÃO V5 CORRIGIDA: Se for admin antigo sem igrejaId, vira Super Admin global
+      // MIGRAÇÃO V5: Se for admin antigo sem igrejaId, vira Super Admin global
       if (userData.role === 'admin' && !userData.igrejaId) {
         await updateDoc(doc(db, 'usuarios', user.uid), { role: 'super_admin', igrejaId: 'global' });
         userData.role = 'super_admin';
         userData.igrejaId = 'global';
       }
-      // Se criou um usuário novo sem igreja (improvável, mas previne erros)
+      
       if (!userData.igrejaId) {
         userData.igrejaId = 'frade';
         await updateDoc(doc(db, 'usuarios', user.uid), { igrejaId: 'frade' });
@@ -86,7 +80,6 @@ onAuthStateChanged(auth, async (user) => {
       document.getElementById('app-screen').style.display = 'block';
       document.getElementById('user-info').textContent = `${user.email} (${state.user.role === 'super_admin' ? 'Super Admin' : state.user.role === 'admin' ? 'Admin' : 'Capitão'})`;
       
-      // Regras de exibição de abas
       document.querySelectorAll('.admin-only').forEach(el => {
         if (state.user.role === 'capitao') el.classList.add('hidden');
         else el.classList.remove('hidden');
@@ -96,15 +89,19 @@ onAuthStateChanged(auth, async (user) => {
         else el.style.display = 'none';
       });
       
-      // Configura UI para Super Admin
       if (state.user.role === 'super_admin') {
         document.getElementById('super-admin-bar').style.display = 'block';
         document.getElementById('opt-super-admin').style.display = 'block'; 
         await carregarIgrejas();
-        if (!state.igrejaAtiva) state.igrejaAtiva = 'frade'; // Força o Frade para migração
+        if (!state.igrejaAtiva) state.igrejaAtiva = 'frade';
       } else {
         document.getElementById('super-admin-bar').style.display = 'none';
         state.igrejaAtiva = state.user.igrejaId;
+      }
+
+      // RODA A MIGRAÇÃO DE CHAMADAS ANTES DE CARREGAR A TELA
+      if (state.user.role === 'super_admin') {
+        await migrarChamadasAntigas();
       }
 
       await loadDadosIniciais();
@@ -118,6 +115,35 @@ onAuthStateChanged(auth, async (user) => {
     document.getElementById('app-screen').style.display = 'none';
   }
 });
+
+// =========================================================
+// MIGRAÇÃO DE CHAMADAS ANTIGAS (DATA_CULTO_GRUPO -> IGREJA_DATA_CULTO_GRUPO)
+// =========================================================
+async function migrarChamadasAntigas() {
+  try {
+    const q = query(collection(db, 'chamadas'), where('data', '>=', '2000-01-01'), where('data', '<=', '2100-12-31'));
+    const snap = await getDocs(q);
+    let count = 0;
+    
+    for (const d of snap.docs) {
+      // Se o ID do documento NÃO tem o underline da igreja (ex: "frade_2026...")
+      if (d.id.split('_').length === 3) {
+        const data = d.data();
+        const novoId = `frade_${d.id}`; // Força pro Frade
+        
+        // Salva na gaveta nova
+        await setDoc(doc(db, 'chamadas', novoId), { ...data, igrejaId: 'frade' });
+        
+        // Apaga a gaveta velha
+        await deleteDoc(doc(db, 'chamadas', d.id));
+        count++;
+      }
+    }
+    if (count > 0) console.log(`Migradas ${count} chamadas antigas para o padrão V5.`);
+  } catch (e) {
+    console.error("Erro na migração de chamadas:", e);
+  }
+}
 
 // =========================================================
 // GESTÃO DE IGREJAS (SUPER ADMIN)
@@ -152,7 +178,6 @@ async function carregarIgrejas() {
 
 window.mudarIgrejaAtiva = async function() {
   state.igrejaAtiva = document.getElementById('select-igreja-ativa').value;
-  document.getElementById('header-titulo').textContent = `Igreja ${state.igrejas.find(i=>i.id===state.igrejaAtiva)?.nome || ''}`;
   await loadDadosIniciais();
 }
 
@@ -171,35 +196,69 @@ window.salvarIgreja = async function() {
 }
 
 // =========================================================
-// GESTÃO DE USUÁRIOS
+// GESTÃO DE USUÁRIOS (CRIAR E EDITAR)
 // =========================================================
 window.abrirModalUsuario = () => {
+  document.getElementById('modal-user-title').textContent = 'Novo Usuário';
+  document.getElementById('user-id').value = '';
   document.getElementById('user-email').value = '';
+  document.getElementById('user-email').disabled = false;
   document.getElementById('user-senha').value = '';
+  document.getElementById('div-user-senha').style.display = 'block';
   document.getElementById('modal-usuario').classList.add('show');
   
   const selIgreja = document.getElementById('user-igreja');
   selIgreja.innerHTML = state.igrejas.map(i => `<option value="${i.id}">${i.nome}</option>`).join('');
   if(state.igrejaAtiva && state.igrejaAtiva !== 'global') selIgreja.value = state.igrejaAtiva;
   
+  document.getElementById('user-role').value = 'admin';
+  document.getElementById('user-role').dispatchEvent(new Event('change'));
+}
+
+window.editarUsuario = (uid, email, role, igrejaId) => {
+  document.getElementById('modal-user-title').textContent = 'Editar Usuário';
+  document.getElementById('user-id').value = uid;
+  document.getElementById('user-email').value = email;
+  document.getElementById('user-email').disabled = true; // Impede trocar o e-mail de login
+  document.getElementById('user-senha').value = '';
+  document.getElementById('div-user-senha').style.display = 'none'; // Esconde a senha na edição
+  document.getElementById('modal-usuario').classList.add('show');
+  
+  const selIgreja = document.getElementById('user-igreja');
+  selIgreja.innerHTML = state.igrejas.map(i => `<option value="${i.id}">${i.nome}</option>`).join('');
+  selIgreja.value = igrejaId || '';
+  
+  document.getElementById('user-role').value = role;
   document.getElementById('user-role').dispatchEvent(new Event('change'));
 }
 
 window.salvarUsuario = async function() {
+  const uid = document.getElementById('user-id').value;
   const email = document.getElementById('user-email').value;
   const senha = document.getElementById('user-senha').value;
   const role = document.getElementById('user-role').value;
   const igrejaId = document.getElementById('user-igreja').value;
-  if(!email || senha.length < 6) { alert("Preencha o e-mail e uma senha de no mínimo 6 dígitos."); return; }
+  
+  if (!uid && (!email || senha.length < 6)) { 
+    alert("Preencha o e-mail e uma senha de no mínimo 6 dígitos."); 
+    return; 
+  }
   
   try {
-    const secondaryApp = initializeApp(FIREBASE_CONFIG, "Secondary");
-    const secondaryAuth = getAuth(secondaryApp);
-    const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, senha);
-    await setDoc(doc(db, 'usuarios', userCredential.user.uid), { email, role, igrejaId });
-    await signOut(secondaryAuth);
-    await deleteApp(secondaryApp);
-    alert("Usuário criado!"); 
+    if (uid) {
+      // EDIÇÃO
+      await updateDoc(doc(db, 'usuarios', uid), { role, igrejaId });
+      alert("Usuário atualizado!"); 
+    } else {
+      // CRIAÇÃO
+      const secondaryApp = initializeApp(FIREBASE_CONFIG, "Secondary");
+      const secondaryAuth = getAuth(secondaryApp);
+      const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, senha);
+      await setDoc(doc(db, 'usuarios', userCredential.user.uid), { email, role, igrejaId });
+      await signOut(secondaryAuth);
+      await deleteApp(secondaryApp);
+      alert("Usuário criado!"); 
+    }
     window.closeModal('modal-usuario'); 
     loadUsuarios();
   } catch (e) { alert("Erro: " + e.message); }
@@ -216,6 +275,7 @@ async function loadUsuarios() {
       <td>${u.role}</td>
       <td>${nomeIgreja}</td>
       <td style="text-align:right;">
+        <button class="btn btn-outline btn-sm" onclick="window.editarUsuario('${uid}', '${u.email}', '${u.role}', '${u.igrejaId}')">Editar</button>
         <button class="btn btn-outline btn-sm" onclick="window.redefinirSenha('${u.email}')">Senha</button>
         <button class="btn btn-danger btn-sm" onclick="window.excluirUsuario('${uid}')">Excluir</button>
       </td>
@@ -267,7 +327,6 @@ async function loadGrupos() {
   const q = query(collection(db, 'grupos'), where('igrejaId', '==', state.igrejaAtiva));
   let snap = await getDocs(q);
   
-  // MIGRAÇÃO DOS GRUPOS ANTIGOS
   if (snap.empty && state.igrejaAtiva === 'frade') {
     const snapAll = await getDocs(collection(db, 'grupos'));
     for (const d of snapAll.docs) {
@@ -334,7 +393,6 @@ async function loadPessoas() {
   const q = query(collection(db, 'pessoas'), where('igrejaId', '==', state.igrejaAtiva));
   let snap = await getDocs(q);
   
-  // MIGRAÇÃO DOS MEMBROS ANTIGOS
   if (snap.empty && state.igrejaAtiva === 'frade') {
     const snapAll = await getDocs(collection(db, 'pessoas'));
     let hasMigrated = false;
@@ -370,13 +428,13 @@ function renderPessoasList() {
 window.excluirPessoa = async function(id) {
   const p = state.pessoas.find(x => x.id === id);
   if(!p) return;
-  if(!confirm(`Tem certeza que deseja excluir "${p.nome}"?\n\nATENÇÃO: O histórico de chamadas dele continuará salvo, mas ele não aparecerá mais na lista.`)) return;
+  if(!confirm(`Tem certeza que deseja excluir "${p.nome}"?`)) return;
   
   try {
     await deleteDoc(doc(db, 'pessoas', String(id)));
     await loadPessoas();
     renderGruposList();
-    alert("Pessoa excluída com sucesso.");
+    alert("Pessoa excluída.");
   } catch (e) { alert("Erro ao excluir: " + e.message); }
 }
 
@@ -420,7 +478,7 @@ window.salvarPessoa = async function() {
 }
 
 // =========================================================
-// IMPORTAR EXCEL
+// IMPORTAR EXCEL E MODELO
 // =========================================================
 window.baixarModeloExcel = function() {
   const ws_data = [
@@ -694,17 +752,7 @@ async function loadHistorico() {
   if(!state.igrejaAtiva) return;
 
   const q = query(collection(db, 'chamadas'), where('igrejaId', '==', state.igrejaAtiva), where('data', '>=', '2000-01-01'), where('data', '<=', '2100-12-31'));
-  let snap = await getDocs(q);
-
-  if (snap.empty && state.igrejaAtiva === 'frade') {
-    const qAll = query(collection(db, 'chamadas'), where('data', '>=', '2000-01-01'), where('data', '<=', '2100-12-31'));
-    const snapAll = await getDocs(qAll);
-    for (const d of snapAll.docs) {
-       if (!d.data().igrejaId) await updateDoc(doc(db, 'chamadas', d.id), { igrejaId: 'frade' });
-    }
-    snap = await getDocs(q);
-  }
-
+  const snap = await getDocs(q);
   const raw = snap.docs.map(d => d.data());
   const agrupado = agruparChamadas(raw);
   
