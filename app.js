@@ -21,6 +21,7 @@ const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "O
 const state = {
   user: null, igrejas: [], igrejaAtiva: null,
   grupos: [], pessoas: [],
+  todasChamadas: [], // NOVO: Guarda as chamadas na memória para não sobrecarregar o Firebase
   data: new Date().toISOString().split('T')[0], culto: CULTOS[0],
   grupoView: 'todos', catView: 'todas', presentes: new Set(),
   editHistData: null, editHistCulto: null, editHistPresentes: new Set(),
@@ -99,7 +100,7 @@ onAuthStateChanged(auth, async (user) => {
         state.igrejaAtiva = state.user.igrejaId;
       }
 
-      // RODA A MIGRAÇÃO DE CHAMADAS ANTES DE CARREGAR A TELA
+      // RODA A MIGRAÇÃO DE CHAMADAS
       if (state.user.role === 'super_admin') {
         await migrarChamadasAntigas();
       }
@@ -117,36 +118,42 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 // =========================================================
-// MIGRAÇÃO DE CHAMADAS ANTIGAS (DATA_CULTO_GRUPO -> IGREJA_DATA_CULTO_GRUPO)
+// MIGRAÇÃO DE CHAMADAS ANTIGAS
 // =========================================================
 async function migrarChamadasAntigas() {
   try {
-    const q = query(collection(db, 'chamadas'), where('data', '>=', '2000-01-01'), where('data', '<=', '2100-12-31'));
-    const snap = await getDocs(q);
+    const snap = await getDocs(collection(db, 'chamadas'));
     let count = 0;
     
     for (const d of snap.docs) {
-      // Se o ID do documento NÃO tem o underline da igreja (ex: "frade_2026...")
       if (d.id.split('_').length === 3) {
         const data = d.data();
-        const novoId = `frade_${d.id}`; // Força pro Frade
-        
-        // Salva na gaveta nova
+        const novoId = `frade_${d.id}`;
         await setDoc(doc(db, 'chamadas', novoId), { ...data, igrejaId: 'frade' });
-        
-        // Apaga a gaveta velha
         await deleteDoc(doc(db, 'chamadas', d.id));
         count++;
       }
     }
     if (count > 0) console.log(`Migradas ${count} chamadas antigas para o padrão V5.`);
   } catch (e) {
-    console.error("Erro na migração de chamadas:", e);
+    console.error("Erro na migração:", e);
   }
 }
 
 // =========================================================
-// GESTÃO DE IGREJAS (SUPER ADMIN)
+// CARREGAR CHAMADAS NA MEMÓRIA (A SOLUÇÃO DO ERRO)
+// =========================================================
+async function carregarTodasChamadas() {
+  const snap = await getDocs(collection(db, 'chamadas'));
+  state.todasChamadas = snap.docs.map(d => {
+    let data = d.data();
+    if (!data.igrejaId) data.igrejaId = 'frade'; // Fallback para dados não migrados
+    return data;
+  }).filter(c => c.igrejaId === state.igrejaAtiva);
+}
+
+// =========================================================
+// GESTÃO DE IGREJAS
 // =========================================================
 async function carregarIgrejas() {
   let snap = await getDocs(collection(db, 'igrejas'));
@@ -168,11 +175,8 @@ async function carregarIgrejas() {
   const tbody = document.getElementById('tbody-igrejas');
   if (tbody) {
     tbody.innerHTML = state.igrejas.map(i => `
-      <tr>
-        <td>${i.nome}</td>
-        <td>${i.id}</td>
-        <td style="text-align:right;">-</td>
-      </tr>`).join('');
+      <tr><td>${i.nome}</td><td>${i.id}</td><td style="text-align:right;">-</td></tr>
+    `).join('');
   }
 }
 
@@ -219,9 +223,9 @@ window.editarUsuario = (uid, email, role, igrejaId) => {
   document.getElementById('modal-user-title').textContent = 'Editar Usuário';
   document.getElementById('user-id').value = uid;
   document.getElementById('user-email').value = email;
-  document.getElementById('user-email').disabled = true; // Impede trocar o e-mail de login
+  document.getElementById('user-email').disabled = true;
   document.getElementById('user-senha').value = '';
-  document.getElementById('div-user-senha').style.display = 'none'; // Esconde a senha na edição
+  document.getElementById('div-user-senha').style.display = 'none';
   document.getElementById('modal-usuario').classList.add('show');
   
   const selIgreja = document.getElementById('user-igreja');
@@ -246,11 +250,9 @@ window.salvarUsuario = async function() {
   
   try {
     if (uid) {
-      // EDIÇÃO
       await updateDoc(doc(db, 'usuarios', uid), { role, igrejaId });
       alert("Usuário atualizado!"); 
     } else {
-      // CRIAÇÃO
       const secondaryApp = initializeApp(FIREBASE_CONFIG, "Secondary");
       const secondaryAuth = getAuth(secondaryApp);
       const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email, senha);
@@ -564,10 +566,7 @@ async function atualizarVisualizacaoMembro() {
   document.getElementById('modal-detalhe-membro-title').textContent = person.nome;
   document.getElementById('detalhe-membro-info').innerHTML = `Grupo ${person.grupo} | ${person.categoria}`;
 
-  const q = query(collection(db, 'chamadas'), where('grupo', '==', person.grupo), where('igrejaId', '==', state.igrejaAtiva));
-  const snap = await getDocs(q);
-  let chamadas = snap.docs.map(d => d.data());
-  
+  let chamadas = state.todasChamadas.filter(c => c.grupo === person.grupo);
   const inicio = person.dataEntrada || '2026-10-25';
   chamadas = chamadas.filter(c => c.data >= inicio);
 
@@ -661,7 +660,7 @@ window.mudarMesMembro = async (delta) => {
 }
 
 // =========================================================
-// CHAMADA E HISTÓRICO
+// CHAMADA E HISTÓRICO (AGORA USANDO state.todasChamadas)
 // =========================================================
 window.closeModal = (id) => document.getElementById(id).classList.remove('show');
 const showToast = (msg) => { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2500); }
@@ -689,14 +688,11 @@ function agruparChamadas(chamadasRaw) {
 async function loadChamada() {
   if(!state.igrejaAtiva) return;
 
-  const groups = state.grupoView === 'todos' ? state.grupos : [state.grupoView];
   const all = new Set();
-  for (const g of groups) {
-    const docId = `${state.igrejaAtiva}_${state.data}_${state.culto}_${g}`;
-    const ref = doc(db, 'chamadas', docId);
-    const snap = await getDoc(ref);
-    if (snap.exists()) snap.data().presentes.forEach(id => all.add(id));
-  }
+  // Puxa da memória, sem consultar o Firebase de novo
+  const chamadasDoDia = state.todasChamadas.filter(c => c.data === state.data && c.culto === state.culto);
+  chamadasDoDia.forEach(c => c.presentes.forEach(id => all.add(id)));
+  
   state.presentes = all;
   renderPeople();
 }
@@ -744,6 +740,9 @@ window.togglePerson = async function(id) {
     const snap = await getDoc(ref);
     if (!snap.exists()) await setDoc(ref, { ...meta, presentes: wasPresent ? [] : [id] });
     else await updateDoc(ref, wasPresent ? { presentes: arrayRemove(id) } : { presentes: arrayUnion(id) });
+    
+    // Atualiza a memória local para não precisar baixar tudo de novo
+    await carregarTodasChamadas(); 
   } catch(e) { showToast("Erro ao salvar."); }
   renderPeople();
 }
@@ -751,9 +750,8 @@ window.togglePerson = async function(id) {
 async function loadHistorico() {
   if(!state.igrejaAtiva) return;
 
-  const q = query(collection(db, 'chamadas'), where('igrejaId', '==', state.igrejaAtiva), where('data', '>=', '2000-01-01'), where('data', '<=', '2100-12-31'));
-  const snap = await getDocs(q);
-  const raw = snap.docs.map(d => d.data());
+  // Puxa da memória, sem consultar o Firebase de novo
+  const raw = state.todasChamadas;
   const agrupado = agruparChamadas(raw);
   
   document.getElementById('lista-historico').innerHTML = agrupado.map(c => `
@@ -778,11 +776,9 @@ window.abrirModalHistorico = async (data, culto) => {
   selFiltro.innerHTML = opcoes;
 
   const all = new Set();
-  for (const g of state.grupos) {
-    const docId = `${state.igrejaAtiva}_${data}_${culto}_${g}`;
-    const snap = await getDoc(doc(db, 'chamadas', docId));
-    if (snap.exists()) snap.data().presentes.forEach(id => all.add(id));
-  }
+  const chamadasDoDia = state.todasChamadas.filter(c => c.data === data && c.culto === culto);
+  chamadasDoDia.forEach(c => c.presentes.forEach(id => all.add(id)));
+  
   state.editHistPresentes = all;
   window.renderHistModalPeople();
   document.getElementById('hist-view').hidden = false; document.getElementById('hist-edit').hidden = true;
@@ -841,6 +837,7 @@ window.salvarEdicaoHist = async () => {
       await deleteDoc(doc(db, 'chamadas', antigoDocId));
     }
   }
+  await carregarTodasChamadas(); // Atualiza a memória
   window.closeModal('modal-historico'); showToast("Salvo!"); loadHistorico();
 }
 
@@ -850,6 +847,7 @@ window.excluirChamadaHist = async () => {
     const docId = `${state.igrejaAtiva}_${state.editHistData}_${state.editHistCulto}_${g}`;
     await deleteDoc(doc(db, 'chamadas', docId));
   }
+  await carregarTodasChamadas(); // Atualiza a memória
   window.closeModal('modal-historico'); loadHistorico();
 }
 
@@ -884,9 +882,9 @@ async function loadReports() {
   if(!state.igrejaAtiva) return;
 
   const year = document.getElementById('report-year').value;
-  const q = query(collection(db, 'chamadas'), where('igrejaId', '==', state.igrejaAtiva), where('data', '>=', `${year}-01-01`), where('data', '<=', `${year}-12-31`));
-  const snap = await getDocs(q);
-  const raw = snap.docs.map(d => d.data());
+  
+  // Puxa da memória e filtra o ano no JS (MUITO mais rápido e sem erro de índice)
+  let raw = state.todasChamadas.filter(c => c.data >= `${year}-01-01` && c.data <= `${year}-12-31`);
   reportCacheRaw = raw;
   
   const grupoFilter = document.getElementById('report-grupo').value;
@@ -1044,6 +1042,7 @@ async function loadDadosIniciais() {
   
   await loadGrupos(); 
   await loadPessoas(); 
+  await carregarTodasChamadas(); // Puxa tudo pra memória (aqui está a mágica)
   renderGruposList(); 
   
   if (!document.getElementById('report-year').innerHTML) {
