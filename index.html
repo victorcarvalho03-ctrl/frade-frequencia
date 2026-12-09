@@ -6,7 +6,6 @@
 <meta name="theme-color" content="#c8102e">
 <title>Chamada - Igreja FRADE</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<!-- BIBLIOTECA PARA LER EXCEL -->
 <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -14,8 +13,8 @@
 
 <div id="login-screen" class="login-container">
   <div class="login-box">
-    <h1>Igreja FRADE</h1>
-    <p>Controle de Frequência</p>
+    <h1>Controle de Frequência</h1>
+    <p>Gestão de Igrejas</p>
     <input type="email" id="login-email" placeholder="E-mail" autocomplete="email">
     <input type="password" id="login-senha" placeholder="Senha" autocomplete="current-password">
     <button class="btn btn-primary" onclick="window.fazerLogin()">Entrar</button>
@@ -26,7 +25,7 @@
 <div id="app-screen" style="display:none;">
   <header>
     <div>
-      <h1>Igreja FRADE</h1>
+      <h1 id="header-titulo">Igreja FRADE</h1>
       <div class="sub">Controle de Frequência</div>
     </div>
     <div style="text-align:right; font-size:12px;">
@@ -35,6 +34,12 @@
     </div>
   </header>
 
+  <!-- BARRA DE SELEÇÃO DE IGREJA (SÓ PARA SUPER ADMIN) -->
+  <div id="super-admin-bar" style="display:none; background:#1f2937; color:#fff; padding:10px; text-align:center;">
+    <label style="font-size:12px; margin-right:10px;">Visualizando:</label>
+    <select id="select-igreja-ativa" onchange="window.mudarIgrejaAtiva()" style="padding:6px; border-radius:4px; border:none; font-weight:bold;"></select>
+  </div>
+
   <nav class="tabs" id="nav-tabs">
     <button class="tab active" data-tab="chamada">Chamada</button>
     <button class="tab" data-tab="historico">Histórico</button>
@@ -42,6 +47,7 @@
     <button class="tab" data-tab="grupos">Grupos</button>
     <button class="tab admin-only" data-tab="pessoas">Pessoas</button>
     <button class="tab admin-only" data-tab="usuarios">Usuários</button>
+    <button class="tab super-only" data-tab="igrejas" style="display:none;">Igrejas</button>
   </nav>
 
   <main>
@@ -134,9 +140,9 @@
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px; flex-wrap:wrap; gap:8px;">
         <h2 style="font-size:16px;margin:0;">Gerenciar Pessoas</h2>
         <div style="display:flex; gap:8px;">
-          <button class="btn btn-outline btn-sm" onclick="window.baixarModeloExcel()">Baixar Modelo</button>
+          <button class="btn btn-outline btn-sm" onclick="window.baixarModeloExcel()">Modelo</button>
           <label class="btn btn-outline btn-sm" style="cursor:pointer;">
-            Importar Excel
+            Importar
             <input type="file" id="input-excel" accept=".xlsx, .xls, .csv" style="display:none;" onchange="window.importarExcel(event)">
           </label>
           <button class="btn btn-primary btn-sm" onclick="window.abrirModalPessoa()">+ Novo</button>
@@ -144,7 +150,7 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Nome</th><th>Grupo</th><th>Situação</th><th style="text-align:right;">Ação</th></tr></thead>
+          <thead><tr><th>Nome</th><th>Grupo</th><th>Situação</th><th style="text-align:right;">Ações</th></tr></thead>
           <tbody id="tbody-pessoas"></tbody>
         </table>
       </div>
@@ -157,8 +163,21 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>E-mail</th><th>Nível</th><th style="text-align:right;">Ações</th></tr></thead>
+          <thead><tr><th>E-mail</th><th>Nível</th><th>Igreja</th><th style="text-align:right;">Ações</th></tr></thead>
           <tbody id="tbody-usuarios"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-igrejas" class="super-only" hidden>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h2 style="font-size:16px;margin:0;">Gestão de Igrejas</h2>
+        <button class="btn btn-primary btn-sm" onclick="window.abrirModalIgreja()">+ Nova Igreja</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Nome da Igreja</th><th>ID</th><th style="text-align:right;">Ação</th></tr></thead>
+          <tbody id="tbody-igrejas"></tbody>
         </table>
       </div>
     </section>
@@ -227,11 +246,23 @@
       <div class="modal-body">
         <div class="form-group"><label>E-mail</label><input type="email" id="user-email"></div>
         <div class="form-group"><label>Senha (mínimo 6 dígitos)</label><input type="password" id="user-senha"></div>
-        <div class="form-group"><label>Nível de Acesso</label><select id="user-role">
-          <option value="admin">Admin (Secretária/Pastor)</option>
-          <option value="capitao">Capitão (Apenas Leitura)</option>
+        <div class="form-group"><label>Nível de Acesso</label><select id="user-role" onchange="document.getElementById('div-user-igreja').style.display = this.value === 'super_admin' ? 'none' : 'block';">
+          <option value="admin">Admin da Igreja</option>
+          <option value="capitao">Capitão (Leitura)</option>
+          <option value="super_admin" id="opt-super-admin" style="display:none;">Super Admin (Global)</option>
         </select></div>
+        <div class="form-group" id="div-user-igreja"><label>Igreja</label><select id="user-igreja"></select></div>
         <button class="btn btn-primary" style="width:100%;" onclick="window.salvarUsuario()">Criar Usuário</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="modal-igreja">
+    <div class="modal-content">
+      <div class="modal-header"><h3>Nova Igreja</h3><button class="modal-close" onclick="window.closeModal('modal-igreja')">×</button></div>
+      <div class="modal-body">
+        <div class="form-group"><label>Nome da Igreja (ex: Frade)</label><input type="text" id="igreja-nome"></div>
+        <button class="btn btn-primary" style="width:100%;" onclick="window.salvarIgreja()">Salvar Igreja</button>
       </div>
     </div>
   </div>
