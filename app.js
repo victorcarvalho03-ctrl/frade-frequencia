@@ -68,10 +68,16 @@ onAuthStateChanged(auth, async (user) => {
 
       let userData = userDoc.data();
       
-      // MIGRAÇÃO: Se o usuário não tem role, vira admin global (para arrumar o sistema)
-      if (!userData.role) {
+      // MIGRAÇÃO V5 CORRIGIDA: Se for admin antigo sem igrejaId, vira Super Admin global
+      if (userData.role === 'admin' && !userData.igrejaId) {
         await updateDoc(doc(db, 'usuarios', user.uid), { role: 'super_admin', igrejaId: 'global' });
-        userData = { role: 'super_admin', igrejaId: 'global', email: user.email };
+        userData.role = 'super_admin';
+        userData.igrejaId = 'global';
+      }
+      // Se criou um usuário novo sem igreja (improvável, mas previne erros)
+      if (!userData.igrejaId) {
+        userData.igrejaId = 'frade';
+        await updateDoc(doc(db, 'usuarios', user.uid), { igrejaId: 'frade' });
       }
 
       state.user = { uid: user.uid, email: user.email, role: userData.role, igrejaId: userData.igrejaId };
@@ -93,8 +99,9 @@ onAuthStateChanged(auth, async (user) => {
       // Configura UI para Super Admin
       if (state.user.role === 'super_admin') {
         document.getElementById('super-admin-bar').style.display = 'block';
-        document.getElementById('opt-super-admin').style.display = 'block'; // Permite criar outro super admin
+        document.getElementById('opt-super-admin').style.display = 'block'; 
         await carregarIgrejas();
+        if (!state.igrejaAtiva) state.igrejaAtiva = 'frade'; // Força o Frade para migração
       } else {
         document.getElementById('super-admin-bar').style.display = 'none';
         state.igrejaAtiva = state.user.igrejaId;
@@ -118,7 +125,6 @@ onAuthStateChanged(auth, async (user) => {
 async function carregarIgrejas() {
   let snap = await getDocs(collection(db, 'igrejas'));
   if (snap.empty) {
-    // Cria a igreja Frade se estiver vazio
     await setDoc(doc(db, 'igrejas', 'frade'), { nome: 'Frade' });
     snap = await getDocs(collection(db, 'igrejas'));
   }
@@ -128,10 +134,11 @@ async function carregarIgrejas() {
   const sel = document.getElementById('select-igreja-ativa');
   sel.innerHTML = state.igrejas.map(i => `<option value="${i.id}">${i.nome}</option>`).join('');
   
-  if (!state.igrejaAtiva) state.igrejaAtiva = state.igrejas[0].id;
+  if (!state.igrejaAtiva || state.igrejaAtiva === 'global') {
+    state.igrejaAtiva = state.igrejas.find(i => i.id === 'frade') ? 'frade' : state.igrejas[0].id;
+  }
   sel.value = state.igrejaAtiva;
 
-  // Popula tabela de igrejas
   const tbody = document.getElementById('tbody-igrejas');
   if (tbody) {
     tbody.innerHTML = state.igrejas.map(i => `
@@ -145,7 +152,7 @@ async function carregarIgrejas() {
 
 window.mudarIgrejaAtiva = async function() {
   state.igrejaAtiva = document.getElementById('select-igreja-ativa').value;
-  // Recarrega todos os dados filtrados por esta igreja
+  document.getElementById('header-titulo').textContent = `Igreja ${state.igrejas.find(i=>i.id===state.igrejaAtiva)?.nome || ''}`;
   await loadDadosIniciais();
 }
 
@@ -157,7 +164,7 @@ window.abrirModalIgreja = () => {
 window.salvarIgreja = async function() {
   const nome = document.getElementById('igreja-nome').value.trim();
   if(!nome) return;
-  const id = nome.toLowerCase().replace(/[^a-z0-9]/g, ''); // gera um ID simples
+  const id = nome.toLowerCase().replace(/[^a-z0-9]/g, ''); 
   await setDoc(doc(db, 'igrejas', id), { nome });
   window.closeModal('modal-igreja');
   await carregarIgrejas();
@@ -248,7 +255,6 @@ window.salvarGrupo = async function() {
   if(!nome) return;
   if(nome.startsWith('Grupo ')) nome = nome.replace('Grupo ', '');
   
-  // Agora o ID do documento é a combinação para evitar conflito entre igrejas
   const docId = `${state.igrejaAtiva}_${nome}`;
   await setDoc(doc(db, 'grupos', docId), { nome, igrejaId: state.igrejaAtiva });
   window.closeModal('modal-grupo');
@@ -261,7 +267,7 @@ async function loadGrupos() {
   const q = query(collection(db, 'grupos'), where('igrejaId', '==', state.igrejaAtiva));
   let snap = await getDocs(q);
   
-  // MIGRAÇÃO: Se não achou nada na igreja atual, busca os antigos (sem igrejaId) e migra
+  // MIGRAÇÃO DOS GRUPOS ANTIGOS
   if (snap.empty && state.igrejaAtiva === 'frade') {
     const snapAll = await getDocs(collection(db, 'grupos'));
     for (const d of snapAll.docs) {
@@ -328,7 +334,7 @@ async function loadPessoas() {
   const q = query(collection(db, 'pessoas'), where('igrejaId', '==', state.igrejaAtiva));
   let snap = await getDocs(q);
   
-  // MIGRAÇÃO: Migra os dados antigos
+  // MIGRAÇÃO DOS MEMBROS ANTIGOS
   if (snap.empty && state.igrejaAtiva === 'frade') {
     const snapAll = await getDocs(collection(db, 'pessoas'));
     let hasMigrated = false;
@@ -405,7 +411,7 @@ window.salvarPessoa = async function() {
     situacao: document.getElementById('pessoa-situacao').value,
     sexo: document.getElementById('pessoa-sexo').value,
     dataEntrada: document.getElementById('pessoa-data-entrada').value || '2026-10-25',
-    igrejaId: state.igrejaAtiva // Salva a igreja atual
+    igrejaId: state.igrejaAtiva 
   };
   await setDoc(doc(db, 'pessoas', String(p.id)), p, { merge: true });
   await loadPessoas(); 
@@ -414,7 +420,7 @@ window.salvarPessoa = async function() {
 }
 
 // =========================================================
-// IMPORTAR EXCEL E MODELO
+// IMPORTAR EXCEL
 // =========================================================
 window.baixarModeloExcel = function() {
   const ws_data = [
@@ -438,8 +444,7 @@ window.importarExcel = function(event) {
     try {
       const data = new Uint8Array(e.target.result);
       const workbook = XLSX.read(data, { type: 'array' });
-      const firstSheetName = workbook.SheetNames[0];
-      const worksheet = workbook.Sheets[firstSheetName];
+      const worksheet = workbook.Sheets[workbook.SheetNames[0]];
       const json = XLSX.utils.sheet_to_json(worksheet);
       
       if (json.length === 0) { alert("A planilha está vazia."); return; }
@@ -466,8 +471,7 @@ window.importarExcel = function(event) {
           igrejaId: state.igrejaAtiva
         };
 
-        const docRef = doc(db, 'pessoas', String(p.id));
-        batch.set(docRef, p, { merge: true });
+        batch.set(doc(db, 'pessoas', String(p.id)), p, { merge: true });
       });
 
       await batch.commit();
@@ -692,7 +696,6 @@ async function loadHistorico() {
   const q = query(collection(db, 'chamadas'), where('igrejaId', '==', state.igrejaAtiva), where('data', '>=', '2000-01-01'), where('data', '<=', '2100-12-31'));
   let snap = await getDocs(q);
 
-  // MIGRAÇÃO
   if (snap.empty && state.igrejaAtiva === 'frade') {
     const qAll = query(collection(db, 'chamadas'), where('data', '>=', '2000-01-01'), where('data', '<=', '2100-12-31'));
     const snapAll = await getDocs(qAll);
@@ -989,6 +992,8 @@ function formatDate(iso) {
 // INICIALIZAÇÃO
 // =========================================================
 async function loadDadosIniciais() {
+  document.getElementById('header-titulo').textContent = state.user.role === 'super_admin' ? `Igreja ${state.igrejas.find(i=>i.id===state.igrejaAtiva)?.nome || ''}` : 'Igreja FRADE';
+  
   await loadGrupos(); 
   await loadPessoas(); 
   renderGruposList(); 
